@@ -163,7 +163,8 @@ GAMES = {
         'modules': {
             'common': [GAME_ENTRY, 'MainGame.py',
                        'world.py', 'ai.py',
-                       'flight.py', 'talk.py', 'scene.py', 'campaign.py',
+                       'flight.py', 'options.py',
+                       'talk.py', 'scene.py', 'campaign.py',
                        'ui.py', 'wcdata.py', 'wcgfx.py', 'wcmath.py',
                        'sky.py', 'scramble.py', 'launchseq.py',
                        'deathseq.py', 'ejectseq.py', 'funeralseq.py',

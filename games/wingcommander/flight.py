@@ -28,6 +28,7 @@ import wcdata as D
 import world as W
 import ai
 import sky
+import options      # the key map the player edits in the options menu
 
 # Game time. One game turn (World.update) is a tenth of a second: the
 # original's numbers are per turn and read "times ten per second" - its
@@ -798,13 +799,16 @@ class Flight:
         """Note the button events of this frame. Turns come less often
         than frames, and a tap that begins and ends between two turns
         must not be lost; controls() uses up what is noted here."""
-        if buttonB.pressed():
+        sh = options.shift_down()
+        if sh:
             self.l_b = True
-            if buttonU.justPressed():
-                self.l_up = True
-            if buttonD.justPressed():
-                self.l_dn = True
-        if buttonA.pressed():
+        if options.key(options.TGT).justPressed() and (
+                not options.SHIFT_REQ[options.TGT] or sh):
+            self.l_up = True
+        if options.key(options.AUTO).justPressed() and (
+                not options.SHIFT_REQ[options.AUTO] or sh):
+            self.l_dn = True
+        if options.wanted(options.FIRE):
             self.l_a = True
 
     def controls(self):
@@ -813,13 +817,14 @@ class Flight:
         p = w.o[0]
         f = self.T.f
         t = p.typ
-        up = buttonU.pressed()
-        dn = buttonD.pressed()
-        lf = buttonL.pressed()
-        rt = buttonR.pressed()
-        b = buttonB.pressed()
-        # The pilot stick for the hand overlay, read straight off the
-        # buttons - the art mirrors the keys, so it is unaffected by the
+        up = options.key(options.M_UP).pressed()
+        dn = options.key(options.M_DOWN).pressed()
+        lf = options.key(options.M_LEFT).pressed()
+        rt = options.key(options.M_RIGHT).pressed()
+        b = options.shift_down()
+        # The pilot stick for the hand overlay, read off the mapped
+        # keys - the art mirrors the MOVE lines of the mapping, so a
+        # remap moves the stick with them, and it is unaffected by the
         # 'invert' option. Like the original key handling (main.c:798-
         # 898) a turn steps the held axis one notch toward +-9 and the
         # opposite key first snaps the axis to centre; letting go returns
@@ -854,7 +859,8 @@ class Flight:
         want_r = 0
         if b or self.l_b:
             self.b_held += 1
-            # B is the shift key: B + d-pad
+            # the shift key held: its target and autopilot taps were
+            # noted between turns by latch()
             if self.l_up:
                 self.next_target()
                 self.b_combo = True
@@ -862,10 +868,16 @@ class Flight:
                 self.do_autopilot()
                 self.b_combo = True
         if b:
-            if lf:
+            # Roll is a shifted gesture whatever SHIFT_REQ says for
+            # it: the MOVE LEFT and RIGHT lines already drive yaw
+            # without the shift on the same default keys, so an
+            # unshifted roll there would fight them; the options
+            # screen therefore does not offer the roll lines for the
+            # shift toggle (options.GATE_LO, options.GATE_HI).
+            if options.key(options.ROLL_L).pressed():
                 want_r = f[D.T_ROLL][t]
                 self.b_combo = True
-            if rt:
+            if options.key(options.ROLL_R).pressed():
                 want_r = -f[D.T_ROLL][t]
                 self.b_combo = True
         else:
@@ -883,22 +895,31 @@ class Flight:
                 want_y = f[D.T_YAW][t]
             if rt:
                 want_y = -f[D.T_YAW][t]
-        fire = self.l_a or buttonA.pressed()
+        fire = self.l_a or options.wanted(options.FIRE)
         self.l_b = self.l_up = self.l_dn = self.l_a = False
         # the stick moves the rates a third of the way each turn
         p.rp += self._ease(p.rp, want_p)
         p.ry += self._ease(p.ry, want_y)
         p.rr += self._ease(p.rr, want_r)
-        lb = buttonLB.pressed()
-        rb = buttonRB.pressed()
-        if lb and rb:
+        # The bumpers, read through the mapping. Afterburner outranks
+        # throttle outranks brake, as the old LB + RB / RB / LB chain
+        # did; the gesture itself is the shift key plus the ABURN line
+        # now (options.py header), so both bumpers together on their
+        # default keys brake and throttle at once and net out to
+        # nothing.
+        if options.wanted(options.ABURN):
             if p.fuel > 0:
                 p.special = W.SM_AFTERBURNER
                 p.abtimer = 3
-        elif rb:
+        elif options.wanted(options.THROTTLE):
             w.celerate(p, 0x100)
-        elif lb:
+        elif options.wanted(options.BRAKE):
             w.celerate(p, -0x100)
+        if w.result == 0 and options.wanted(options.EJECT):
+            # EJECT by button, straight out as ThumbCommander's EJECT
+            # key does; the flight computer's EJECT keeps its confirm
+            # (pause() below).
+            w.result = W.R_EJECTED
         if fire:
             w.fire_guns(p)
         self.auto_target()

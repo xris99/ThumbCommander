@@ -116,7 +116,8 @@ def assets_stale():
 
 
 def load_opts():
-    opts = {'cockpit': 1, 'invert': 0, 'sound': 1, 'rumble': 1, 'speed': 0}
+    opts = {'cockpit': 1, 'invert': 0, 'sound': 1, 'rumble': 1,
+            'speed': 0, 'volume': 75}
     try:
         with open(OPT_FILE, 'r') as f:
             opts.update(json.load(f))
@@ -181,7 +182,9 @@ class Game:
                     if audio_open_id(D.A + SFX[i], i) >= 0:
                         ok += 1
             self.sfx = ok == len(SFX)
-            audio_set_volume(12)
+            # The saved loudness, 75 percent by default; the options
+            # menu steps it through 0, 25, 50, 75, 100, 125, 150.
+            audio_set_volume(self.opts.get('volume', 75))
         self.st = None
         self.camp = None
         # The push rate for the menus, the notices and the scenes
@@ -325,35 +328,26 @@ class Game:
     def options(self):
         # The title lets the flight code go until a flight needs it
         # (docs/12 12.2); the speed names live there, so the module
-        # comes back for this menu.
+        # comes back for this menu. options.py is the settings screen
+        # itself - its own module so the menu can be loaded and let
+        # go again, and it saves keymap.json when it closes.
         import flight
-        o = self.opts
-        sel = 0
-        while True:
-            sp = o.get('speed', 0) % len(flight.TURN_MS)
-            sel = ui.menu(b'OPTIONS', [
-                b'Cockpit: ' + (b'on' if o['cockpit'] else b'off'),
-                b'Stick: ' + (b'inverted' if o['invert'] else b'normal'),
-                b'Sound: ' + (b'on' if o['sound'] else b'off'),
-                b'Rumble: ' + (b'on' if o['rumble'] else b'off'),
-                b'Speed: ' + flight.SPEED_NAMES[sp]], sel,
-                hint=b'UP ON STICK = NOSE DOWN (NORMAL)')
-            if sel < 0:
-                save_opts(o)
-                # Let the flight code go again when the menu closes -
-                # it came back only for the speed names, and it drags
-                # ai with it (flight.py:29); the rest of the flight-
-                # free stretch does not want either held in the heap
-                # the title churned (docs/12 12.2).
-                sys.modules.pop('flight', None)
-                sys.modules.pop('ai', None)
-                collect()
-                return
-            if sel == 4:
-                o['speed'] = (sp + 1) % len(flight.TURN_MS)
-                continue
-            key = ('cockpit', 'invert', 'sound', 'rumble')[sel]
-            o[key] = 0 if o[key] else 1
+        import options
+        scr = options.SettingsScreen(self.opts, flight.TURN_MS,
+                                     flight.SPEED_NAMES)
+        scr.run()
+        save_opts(self.opts)
+        # Let the flight code go again when the menu closes -
+        # it came back only for the speed names, and it drags
+        # ai with it (flight.py:29); the rest of the flight-
+        # free stretch does not want either held in the heap
+        # the title churned (docs/12 12.2). The options module
+        # goes with them, popped and collected so the menu
+        # leaves nothing behind.
+        sys.modules.pop('flight', None)
+        sys.modules.pop('ai', None)
+        sys.modules.pop('options', None)
+        collect()
 
     # --- aboard the Tiger's Claw ----------------------------------------------------
     def carrier(self):
