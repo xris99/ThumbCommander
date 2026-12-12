@@ -5,8 +5,8 @@ The scripted animations of 6.1 are implemented: the converter emits
 runs them between series. Of the hard-coded scenes of 6.2 the first
 group is implemented - hangar run, deck, launch door, fly-off,
 landing, death, ejection and stranded, see 6.2's "The first group,
-implemented", and the opening cinematic and title menu too (6.2 "The
-intro and the title, implemented"); the rest - medals, office, bar,
+implemented", and the opening cinematic too (6.2 "The intro and the
+title, implemented"); the rest - medals, office, bar,
 barracks and endings - are not started. The original has two kinds
 of cutscene, and they need different approaches:
 
@@ -41,9 +41,9 @@ are the two hard-coded endings; 0xFF is nothing. WC1 uses scenes 0-3
 (series 2-11) [data]. `campaign.post_mission` returns this as
 `out.sequence` and `out.series_failed`; `MainGame.mission` plays
 `scene.show` for every `out.sequence` 0-7 with variant
-`out.series_failed` (MainGame.py:582-584); `MainGame.ending` handles
+`out.series_failed` (MainGame.py:631-633); `MainGame.ending` handles
 the two hard-coded endings 0x40 / 0x41 as text pages
-(MainGame.py:705-718).
+(MainGame.py:781-789).
 
 `ShowMeanwhileTransition(scene, variant)` [src]:
 
@@ -54,7 +54,7 @@ the two hard-coded endings 0x40 / 0x41 as text pages
    `variant + 5`);
 4. fade to black, stop the music.
 
-`scene.show` (scene.py:604-659) implements this verbatim except for
+`scene.show` (scene.py:608-663) implements this verbatim except for
 the music - the port has none yet. The word is the converted
 `meanwhile_128_62.COL.bin` held for `100 * 1000 // 60` ms
 (`WaitForSceneAdvance`), the director and interpreter run below it,
@@ -144,7 +144,7 @@ drawn; thirteen records carry the flip bit 0x10 (`V02` v1, `V06` v0,
 `V08` v1) and forty a scale outside 0/256 (`V06`/`V08` only). So an
 interpreter cannot leave rotation and flip out - those records draw;
 the port passes them through `_coeffs` and `wcgfx.blit_rs`
-(scene.py:309-374). Sizes range from 1 animation of 7 objects
+(scene.py:312-401). Sizes range from 1 animation of 7 objects
 (`MIDGAME.V04` v1) to 9 animations of 11 (`MIDGAME.V08` v0); 158 of
 the 671 records are layer-2 mirrors.
 
@@ -247,14 +247,14 @@ rectangles at screen scale without compression.)
 **Runtime** (`scene.py`) - implemented:
 
 - one list of integers per object, built once per variant by
-  `load_variant` (scene.py:564-584); a cutscene run may allocate,
+  `load_variant` (scene.py:568-588); a cutscene run may allocate,
   it is not the flight loop;
 - the interpreter loop above, driven by time: the reference port
   advances one step per displayed frame at its throttle's 16 fps
   (62 ms, chapter 1.4) [src]; the game itself ran one turn per frame
   and a turn is 1/10 s (docs/04 4.4.1). The port holds every step
   outside flight to that throttle: one script step every `STEP_MS` =
-  62 ms (scene.py:88, scramble.py:48, talk.py:33) drawn after it;
+  62 ms (scene.py:88, scramble.py:49, talk.py:33) drawn after it;
   holding them to the turn's 100 ms instead ran heads, launch and
   landing 1.6 times slow (device report). If drawing runs past 62 ms,
   the steps that became due execute without presenting and only the
@@ -378,7 +378,7 @@ the original's coordinates, frame numbers and step counts transcribed
 into the Python module and every constant commented with its wc1-re
 symbol. One shared engine in `scramble.py`, which streams every drawn
 sprite through one scratch, a `bytearray(VIEW_N)` of 12,288 bytes
-claimed with the module (`scramble.py:94`) and given back to the
+claimed with the module (`scramble.py:100`) and given back to the
 heap when the module is popped (docs/12 12.2); the other modules are
 small:
 
@@ -387,10 +387,10 @@ small:
 | `scramble.py` | `PlayScrambleHangarScene` (`cutscene.c:281`), `AnimateScrambleWalk` (`:200`), `scramble` (`:620`), `landing` (`:801`), the actor machinery `DrawScrambleActor` (`:378`) / `ConfigureScrambleActor` (`:437`) and `DrawScrambleFrame` (`:456`); plus the shared helpers `_cx` / `_cy` / `_draw` / `_draws` / `_steps` the other modules use |
 | `launchseq.py` | `DrawLaunchDoorFrame` (`launch.c:55`), `LaunchPlayerShip` (`:103`), `ShowCarrierLaunchSequence` (`:164`) - phases A, B and C (A in `_approach`); `GetTransformedShapeBounds` (`gr.c:1311`) |
 | `deathseq.py` | `death_sequence` (`screens.c:1694`) |
-| `ejectseq.py` | `ejection_sequence` (`eject.c:32`: stages 1 and 2 plus the 3-D chase `_chase` (`:143-181`) - `view.c`'s scripted eye, `spc.c`'s camera cases, `geom.c`'s cull order and `flight.py`'s projection/`right_shape`/`dirv` mirrors) and `stranded_sequence` (`:202`); the stranding check `check_stranded` (`cockpt.c:3013`) with `any_enemy` (`logic.c:906`) and `distance_from_*` (`geom.c:687-703`) |
+| `ejectseq.py` | `ejection_sequence` (`eject.c:32`: stages 1 and 2 plus the 3-D chase `_chase` (`:143-181`) - `view.c`'s scripted eye, `spc.c`'s camera cases, `geom.c`'s cull order and `flight.py`'s projection/`right_shape` and `world.py`'s `dirv` mirrors) and `stranded_sequence` (`:202`); the stranding check `check_stranded` (`cockpt.c:3013`) with `any_enemy` (`logic.c:906`) and `distance_from_*` (`geom.c:687-703`) |
 | `funeralseq.py` | `funeral_sequence` (`cutscene.c:1103`) including the volley and particle machinery (`:1257-1338`) and the descent (`:1340-1368`), `funeral_player` (`:998`) as the talking-head composite, `funeral_wingman` (`:1069`) behind shot 17's eulogy lines (`screens.c:1443-1445`); `InitializeConstellationField` (`view.c:279`) and `DrawConstellationField` (`:330`) as the star field behind the crowd, with `asConstellationFrame` / `asConstellationVelocity` (`:17-22`); the heads' special shape is `fun.wcs` frames 10 / 11, fetched at `:1166-1167` and drawn by `talk.py` (`cmpgn.c:462-473`) |
 
-| `titleseq.py` | `Title_Sequence` (`title.c:135`) with `DrawTitleLogo` (`:78-113`) and `GetLineLength` / `print_subtitle` (`mono.c`) - the five phases and the eleven credit blocks (`:191-289`) with their `PH_*` frame counts and the New Game / Continue menu of `:319-497` driven by buttons; plus the canned world the cinematic flies: `advance` / `update_canned_sequence` (`mono.c`), the view-script trio (`view.c`), `set_eye`'s case 15, `rotate_eye_to_goal` and the canned gate (`spc.c`), `fire_fixed_projectile_weapon` (`ship.c`), the whole hazard chain (`winmain.c`), the `screenX` gates, `ClampVectorTo30` and `point_at` (`geom.c`), `intro_drawbackgroundships` (`eventmgr.c`), `set_up_action_sphere` and the ship init (`mission.c`), `kilrathi_near` (`cockpt.c`), `signed_random` and the clamped `find_ratio` (`logic.c`), `Update_3Space` / `house_keep` / `Draw_3Space_Frame` / `RenderSpaceViewFrame` (`main.c`) and `GetShapeFrameExtent` (`cutscene.c`) |
+| `titleseq.py` | `Title_Sequence` (`title.c:135`) with `DrawTitleLogo` (`:78-113`) and `GetLineLength` / `print_subtitle` (`mono.c`) - the five phases and the eleven credit blocks (`:191-289`) with their `PH_*` frame counts; the New Game / Continue menu of `:319-497` is the port's one graphics menu, `ui.gfx_menu`, driven by buttons (6.2); plus the canned world the cinematic flies: `advance` / `update_canned_sequence` (`mono.c`), the view-script trio (`view.c`), `set_eye`'s case 15, `rotate_eye_to_goal` and the canned gate (`spc.c`), `fire_fixed_projectile_weapon` (`ship.c`), the whole hazard chain (`winmain.c`), the `screenX` gates, `ClampVectorTo30` and `point_at` (`geom.c`), `intro_drawbackgroundships` (`eventmgr.c`), `set_up_action_sphere` and the ship init (`mission.c`), `kilrathi_near` (`cockpt.c`), `signed_random` and the clamped `find_ratio` (`logic.c`), `Update_3Space` / `house_keep` / `Draw_3Space_Frame` / `RenderSpaceViewFrame` (`main.c`) and `GetShapeFrameExtent` (`cutscene.c`) |
 
 Two draw bands, as in the original. Hangar, deck and landing draw
 into the conversation picture - `stSceneBuffer`, 320 x 128
@@ -438,14 +438,18 @@ Art, converted by `tool/wc1_convert.py`:
   (`title.c:91-112`); the 60 glyph frames of the intro picture font
   (`title.c:164`) with `ti1wd.wc`, one byte per glyph frame of the
   original `GetShapeFrameExtent` right edge (`cutscene.c`); and the
-  option graphics of the title menu (`title.c:330`); together 13.5 KB.
+  six option buttons of the one graphics menu (`title.c:330`) - the
+  three baked frames of TITLE.VGA section 4 plus three the converter
+  lettered with the intro font for the options the DOS menu hid
+  (`gfx.menu_extra_frames`, rebuilt by `tool/wc_menu_frames.py`);
+  together 18.5 KB.
 
 The fly-off reuses the converted `sh<NN>.wcs` ship sets
 (`launch.c:196-197`); the canopy shows the flight cockpit's static art
 `ck<N>.wc`; the deck and landing canopy frames are the existing
 `cksc<N>.wcs` (PCSHIP section 8). The new scene art is about 0.39 MB
 altogether; the funeral's `fun.wcs` adds 22 KB (`con.wcs` is 433
-bytes) and the title's logo, intro font and bars 13.5 KB (`ti0.wcs`,
+bytes) and the title's logo, intro font and menu buttons 18.5 KB (`ti0.wcs`,
 `ti0geo.wc`, `ti1.wcs`, `ti1wd.wc`, `ti4.wcs`).
 
 Deliberately not ported, each noted in the module header so the scene
@@ -487,10 +491,10 @@ then chases a point 700 m behind for the fly-by; mode 4 starts on
 pass 151 and the scripted view switches off with the script's -1
 entry), `spc.c`'s camera cases 10, 11 and 4, and the pilot and the
 dying fighter drawn through the flight's own projection - the culls
-follow `geom.c:1240-1299`'s order and `right_shape` and `dirv`
-mirror `flight.py`, so the tumbling pilot, the receding ship and its
+follow `geom.c:1240-1299`'s order, `right_shape` mirroring `flight.py`,
+`dirv` `world.py`, so the tumbling pilot, the receding ship and its
 fireball come out as the flight renders them, depth-sorted far to
-near (`flight.py:386-402`). The deviations are noted in the `_chase`
+near (`flight.py:468-484`). The deviations are noted in the `_chase`
 header: the live simulation stands still while the chase runs on
 local snapshots (it never moves `world.o[0]`, so the stranding check
 below reads the mission's own positions); velocities, the pilot's 5 m
@@ -527,7 +531,7 @@ the deck line, and the star and dust backdrop streams past the
 scripted eye that free-flies along the carrier's right at twice the
 scripted velocity (case 15 and `launch.c:280-282` add the velocity to
 the position twice a pass, so the port doubles it and advances once).
-`MainGame.py:554` hands the flight's own world to `flyoff` so the eye
+`MainGame.py:553` hands the flight's own world to `flyoff` so the eye
 can start on the carrier the player landed on (`launch.c:199-200`,
 `gameflow.c:363-364`); the selfplay call without a world and flights
 that ended without a carrier skip the approach and play the deck
@@ -538,7 +542,7 @@ take it phase A is skipped and the deck slide plays instead of an
 out-of-memory ending the game. Stars stand still while the dust
 streams - the eye neither pitches nor yaws, the chase's deviation.
 
-The scenes are hooked in `MainGame.py:490-610` in gameflow.c's order:
+The scenes are hooked in `MainGame.py:490-609` in gameflow.c's order:
 before `fly()` the hangar run (gameflow.c:337), the deck climb-in
 (`:341`) and the closing canopy (`:354`); on `R_DEAD` the death
 sequence (`:401`); on `R_LANDED` the fly-off and then
@@ -548,16 +552,16 @@ stranded message that ends the campaign (`:372-375`).
 `scramble.cleanup()` and `launchseq.cleanup()` let go of the sprite
 sets between flights. `MainGame.py` releases the two modules
 themselves around the flight: their names drop before `fly()` pops
-them (`:497-505`, `:663-666`) so the 12,288-byte scratch and the
+them (`:496-504`, `:662-665`) so the 12,288-byte scratch and the
 scene code become the flight's room (docs/12 12.1), and every
-post-flight path re-claims them and lets them go again (`:525-528`,
-`:558-561`, `:586-597`). `ejectseq` follows the same rule inside: it
+post-flight path re-claims them and lets them go again (`:520-527`,
+`:546-560`, `:570-596`). `ejectseq` follows the same rule inside: it
 lands its own 8.5 KB of code and no scene helper at import, never
 the flight either - the chase's projection stands mirrored in its
-own numbers (`ejectseq.py:139-155`) - and claims `scramble` and
+own numbers (`ejectseq.py:142-158`) - and claims `scramble` and
 `sky` inside itself with its scene asks guarded (docs/12 12.4),
 dropping the module and the seat helper after the scene
-(`:586-597`).
+(`:585-596`).
 
 **Check** - `tool/wc1_selfplay.py` holds the pilot still while a scene
 plays: the PC emulation runs an engine tick inside every
@@ -566,25 +570,27 @@ so without the freeze every scene would advance the simulation a few
 frames early. It counts the picture and text pixels each scene draws
 (rows 16..111 and 79..111): landing must draw its damage comment text,
 the death and ejection faces must show, the stranded message must
-show. The title cinematic keeps the same freeze, with one exception: the
-pilot returns when `titleseq.hold` goes False, so the New Game /
-Continue menu is driven like any other screen while the two and a
-half minutes of intro play untouched; the run photographs its stages
-(`titleA`, `titleB`, `titleC`, `titleD`, `titleE`, `titlemenu`) and
-fails if one is missing. A full sortie passes; the run that
+show. The title cinematic keeps the same freeze until it returns; the
+unified menu that follows it opens outside the wrapped call, so the
+pilot drives it like any other screen while the two and a half
+minutes of intro play untouched. The run photographs the cinematic's
+stages (`titleA`, `titleB`, `titleC`, `titleD`, `titleE`) and the
+menu at the end of the run (`mainmenu`), and fails if one is missing
+or the menu's picture is black. A full sortie passes; the run that
 verified the finished port passed after 1604 frames, writing 50
 screenshots to `build/wc1_selfplay/`.
 
 ### The intro and the title, implemented
 
-The opening cinematic and the title menu are implemented in
-`titleseq.py`, a verbatim port of `Title_Sequence` (`title.c:135`)
-holding `DrawTitleLogo` (`:78-113`) and `print_subtitle`'s placement
-(`mono.c:205`) in the same module. The Origin FX opening
+The opening cinematic is implemented in `titleseq.py`, a verbatim
+port of `Title_Sequence` (`title.c:135`) holding `DrawTitleLogo`
+(`:78-113`) and `print_subtitle`'s placement (`mono.c:205`) in the
+same module; the menu is no longer part of it - `ui.gfx_menu`, opened
+from `MainGame.main_menu`, stands outside. The Origin FX opening
 (`introfx.play`, `dos_intro.c:239`) plays once per program start
-before the cinematic (`MainGame.py:732-734`); `Game.title` follows and
-`main()` goes straight from the title menu into a campaign when one is
-picked (`:735-739`).
+before the cinematic (`MainGame.py:806-808`); `Game.title` follows,
+`main()` then opens `Game.main_menu` - the one graphics menu - and
+goes into a campaign when one is picked (`:810-813`).
 
 The frame counts are the original's: 25 opening frames (`:191`), 110
 of plain flight (`:221`), 100 of the logo zoom with the distance
@@ -682,7 +688,7 @@ and the colour argument `print_subtitle` takes selects nothing in the
 original: the glyph shapes carry their own colours. A device
 deviation: the original read its glyphs from RAM, while every glyph
 read here goes through `SpriteSet.read` - an open, a seek and a close
-on flash (`wcdata.py:194-198`) - so drawing the block glyph by glyph
+on flash (`wcdata.py:151-155`) - so drawing the block glyph by glyph
 put some seventy opens and closes into each drawn frame of phase A
 and ran the opening pan at one frame per second on the device. The
 port now renders each text block once into a full-screen index canvas
@@ -691,20 +697,30 @@ and the mapping untouched. The canvas is the title's own: MainGame
 claims its 14,336 bytes while the heap is fresh, just before it
 imports the cinematic, and gives them back whole when the title
 ends (docs/12 12.2); when the ask fails the title runs its
-text-less path. The
-menu draws the
-option frames of `ti4.wcs` at the SDL regions (left 49, top 48 with 43
-a row, `title.c:345-346`) - frames 2 and 3 are never drawn, the DOS
-build keeping those options at -1 (`:334-341`) - and is driven by
-UP / DOWN / A / B / MENU instead of the mouse cursor and region
-hit-tests (`:116-132`, `:461-462`), a yellow `>` marking the selection
-where the original's option frame carries its cursor; it plays one
-cycle rather than looping until a key ends it (`:176`); and
-Continue really loads a saved campaign here, which the DOS build
+text-less path.
+
+The menu is the one graphics menu, `ui.gfx_menu`, opened from
+`MainGame.main_menu` after the cinematic and everywhere else in the
+game. It draws `ti4.wcs`'s six option buttons at regions re-set from
+the SDL ones of `title.c:345-346`: the left 49 becomes device 20 and
+the 43-row step becomes 21 (the screen's 0.4 scale), the tops start
+at row 16 so four buttons fit above row 97. All six frames are drawn;
+the DOS menu showed only frames 0 and 1 and kept the rest of
+`menuOptions` at -1 (`:334-341`), so the three synthesized buttons
+lettered with the intro font stand in for the options that build hid.
+Four buttons are on screen at a time; the window scrolls with the
+selection and wraps at both ends, and the screen redraws only when
+the selection moves. UP / DOWN / A / B / MENU drive it instead of the
+mouse cursor and region hit-tests (`:116-132`, `:461-462`), a yellow
+`>` marking the selection where the original's option frame carries
+its cursor; a choice and a back both fade to black first, mirroring
+6.3's dim and fill (`FadeViewportPaletteToColour`, `title.c:492`);
+and Continue really loads a saved campaign here, which the DOS build
 never allowed (`menuOptions[2]` stays -1, `:432-434`; `main.c:375-379`
-has no case 1). The music and sound hooks (`:159`, `:187`,
-`:302-303`, `:316`) are not ported, as everywhere in this chapter;
-the fade to black mirrors 6.3's dim and fill.
+has no case 1). When `ti4.wcs` cannot be had - missing, fewer than
+six frames, or no room for a button's pixels - the menu is a plain
+text one instead. The music and sound hooks (`:159`, `:187`,
+`:302-303`, `:316`) are not ported, as everywhere in this chapter.
 
 ## 6.3 Things the scenes rely on that the port lacks
 

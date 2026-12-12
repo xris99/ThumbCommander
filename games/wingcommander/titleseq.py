@@ -1,7 +1,9 @@
-# titleseq.py - the opening cinematic, credits and title menu
+# titleseq.py - the opening cinematic and credits
 # (docs/06 6.2): what the original calls Title_Sequence. In the DOS game
 # the "intro" and the title screen are one sequence (title.c), so this
-# one module is both remaining scenes of that task. The Origin FX opening
+# one module is that scene. The menu it ends in is not here -
+# ui.gfx_menu, opened by MainGame.main_menu, is the one menu the game
+# uses everywhere. The Origin FX opening
 # (the orchestra and the Origin logo over the Earth) is introfx.py,
 # wired in MainGame.py before this module runs.
 #
@@ -50,7 +52,8 @@
 # The picture font is the converted intro font: ti1.wcs (the glyph
 # frames of packet 9 section 1, title.c:164) and its width table
 # ti1wd.wc, drawn by the print_subtitle port - not ui.text. The logo is
-# ti0.wcs with its bounds sidecar ti0geo.wc. The menu is ti4.wcs.
+# ti0.wcs with its bounds sidecar ti0geo.wc. The menu's button graphics
+# are ti4.wcs, drawn by ui.gfx_menu - not by this module.
 #
 # Phase counts are the original's verbatim: 25 opening frames
 # (title.c:191), 110 of plain space flight (:221), 100 of the logo zoom
@@ -84,10 +87,11 @@
 #   are a second blit pass over the drawn objects with a zeroed palette
 #   (DrawSolidColourSpriteScaled, shapeColor 0); the dust streaks keep
 #   their colour in the drawing and their black point is painted over.
-# - The title menu is driven by buttons, not the mouse (the original's
-#   cursor and region hit-tests, title.c): UP / DOWN cycle the
-#   selection, A activates, B / MENU leave. The '>' marker stands for
-#   the original's option-frame cursor.
+# - The menu that follows, ui.gfx_menu (MainGame.main_menu, docs/06
+#   6.2), is driven by buttons, not the mouse (the original's cursor
+#   and region hit-tests, title.c): UP / DOWN cycle the selection, A
+#   activates, B / MENU leave. The '>' marker stands for the original's
+#   option-frame cursor.
 # - The original repeats the whole cinematic until a key ends it
 #   (title.c:176); the port plays one cycle and goes to the menu.
 # - The logo's three tiles are anchored by the ti0geo.wc sidecar - the
@@ -132,14 +136,8 @@ PH_RENDER = 40
 PH_CLOSE = 150
 CREDITS_N = 11                     # title.c:22 (DOS; the saga adds 9)
 
-# aTitleMenuRegions (title.c:48-54) with the SDL re-set left = 49,
-# top = 48 + 43*i (title.c:345-346) - the DOS tops 48 / 91 are the same
-MENU_X = 49
-MENU_Y = 48
-MENU_STEP = 43
-
 hold = False        # True while the cinematic runs (for the test harness)
-stage = None        # 'A' 'B' 'C' 'D' 'E' 'menu', for stage screenshots
+stage = None        # 'A'..'E', for stage screenshots
 dist = 200          # nTitleDistance while the logo zooms; the harness
                     # photographs the logo only once it is big enough
 
@@ -225,47 +223,6 @@ NAV_SHIPS = {
 NAV_TYPES = {16: (10, 0), 17: (22,), 18: (12, 1), 19: (11, 2)}
 
 
-def _menu(ss4, has_save):
-    """The menu loop of title.c:319-497. menuOptions[0] = 0 always and
-    [1] = 1 only when a save exists (:334-341); the DOS build keeps
-    options 2 and 3 at -1, so frames 2 and 3 of ti4.wcs are never drawn.
-    Each option's frame goes at its region left/top (:374-385) as an
-    unscaled DrawSpriteDefault - scramble.py's _draw is that draw. The
-    selection starts at 0; the fade to black mirrors scene.py's fade of
-    FadeViewportPaletteToColour (:492-496)."""
-    global hold, stage
-    hold = False
-    stage = 'menu'
-    fb = display.buffer
-    options = (0, 1) if has_save else (0,)
-    n = len(options)
-    sel = 0
-    r = -1
-    ui.wait_release()             # the press that ended the cinematic
-    while True:
-        display.fill(0)           # ClearViewport(cBlackColour) :373
-        for i, opt in enumerate(options):
-            S._draw(fb, ss4, opt, MENU_X, MENU_Y + MENU_STEP * i)
-        ui.text.draw(fb, b'>', S._cx(MENU_X) - 9,
-                     S._cy(MENU_Y + MENU_STEP * sel) + 3, ui.YELLOW)
-        display.update()
-        if buttonU.justPressed():
-            sel = (sel - 1) % n
-        elif buttonD.justPressed():
-            sel = (sel + 1) % n
-        elif buttonA.justPressed():
-            r = options[sel]      # state = menuOptions[selection] + 1,
-            break                 # return state - 1 -> the option itself
-        elif buttonB.justPressed() or buttonMENU.justPressed():
-            break
-    for _ in range(8):            # the fade to black (:492)
-        G.dim_rows(fb, 0, 128)
-        display.update()
-    G.fill_rows(fb, 0, 128, 0)    # ClearViewport after the fade (:493)
-    display.update()
-    ui.wait_release()
-    return r
-
 # --- the picture font: GetLineLength and print_subtitle (mono.c) -----------
 
 # GetLineLength (mono.c:167-198): letters 'A'..'z' take the glyph frame
@@ -316,7 +273,7 @@ def _line_len(wd, text, i=0):
 # does after the draw.
 
 # Device deviation: on a device every glyph read is a flash read -
-# SpriteSet.read opens, seeks and closes (wcdata.py:194-198), so the
+# SpriteSet.read opens, seeks and closes (wcdata.py:151-155), so the
 # per-frame glyph pass put some seventy opens and closes into every
 # drawn frame and ran phase A at about one frame per second there. The
 # port renders each text block once into a full-screen index canvas and
@@ -1065,19 +1022,25 @@ CREDITS = (
 # soundtrack notes, the whiners) is Windows-only and unreachable while
 # the count stays 11. szMissingSecretMissionsMessage (:17-21) belongs
 # to the secret-missions option, which the DOS title never enables:
-# menuOptions[2] stays -1 (:340-341), so frames 2 and 3 of ti4.wcs are
-# never drawn and the option is never selectable. Not ported.
+# menuOptions[2] stays -1 (:340-341). The unified main menu (docs/06
+# 6.2) does enable it - and Secret Missions II - when a campaign's mod
+# file exists, so frame 2 is drawn and frames 3..5 of ti4.wcs are
+# synthesized in its style (tool/wc_menu_frames.py). The message stays
+# unported: the Thumby menu simply leaves out a campaign whose data is
+# missing.
 
 # aTitleMenuRegions (title.c:48-54) are mouse hit rectangles carrying
 # right / bottom corners; the SDL build re-sets left / top to 49 /
-# 48 + 43 * i (:345-346 - the MENU_* constants above) and
-# GetShapeFrameBounds re-reads each region's left from its drawn frame
-# (:351-367) for the mouse cursor's hit test (:116-132, and the click's
-# FindMenuRegionAtPoint, :461-462). The Thumby menu is button-driven;
-# _menu above is the documented deviation. The keyboard keys the
-# original accepts (:413-446) are not ported either - S / C map to
-# options the Thumby menu reaches with UP / DOWN, and M never fires in
-# the DOS build since menuOptions[2] is -1 (:435-437).
+# 48 + 43 * i (:345-346) and GetShapeFrameBounds re-reads each
+# region's left from its drawn frame (:351-367) for the mouse cursor's
+# hit test (:116-132, and the click's FindMenuRegionAtPoint, :461-462).
+# The Thumby menu is button-driven, so the region bookkeeping is not
+# ported - ui.gfx_menu carries the same geometry as device pixels
+# (its MENU_X / MENU_Y / MENU_STEP). The keyboard keys the original
+# accepts (:413-446) are not ported either: S / C / M map to options
+# the one menu reaches with UP / DOWN, and the Secret Missions M is
+# selectable there even though the DOS build could never reach it
+# (:435-437).
 
 # aIntroResourceDescriptors (title.c:57-63): the EXPLOSION1 shape set
 # (:3, 2) and the DEBRIS_METAL_SHEET shape set (:3, 5) are the intro's
@@ -1090,9 +1053,11 @@ CREDITS = (
 # the logo (pTitleShape, :186); item 1 = ti1.wcs with its width table,
 # the intro font (pIntroFont, :164); item 4 = ti4.wcs, the menu (:330).
 # The SDL nLaunchCampaign menu variants (:326-333, with startFrame 2)
-# are another build's feature; this port keeps the DOS frames 0 / 1.
-# menuOptions (:334-341): option 0 always, option 1 only when a save
-# exists, the rest -1 - exactly what _menu's options tuple encodes.
+# were another build's feature; the unified main menu goes further and
+# draws frame 2 together with its synthesized siblings, so the port
+# keeps all six. menuOptions (:334-341): option 0 always, option 1
+# only when a save exists, the rest -1 - the DOS rule, which
+# MainGame.main_menu's campaign list replaces.
 
 # DrawTitleLogo (title.c:78-113), verbatim in structure: distance <= 10
 # returns; scale = 0x1000 / distance; frame 1 draws centred at the view
@@ -1779,7 +1744,7 @@ def _fire_fixed(w, o):
 # back has no counterpart in a scripted intro).
 # ============================================================
 
-# flight.py:49-53: the focal lengths and the greys of distant point pixels
+# flight.py:50-54: the focal lengths and the greys of distant point pixels
 FX = 64                  # focal length in pixels, horizontal
 FY = 77                  # vertical (the original's 1:1.2 pixels)
 WHITE = 0xFFFF
@@ -1806,7 +1771,7 @@ w = None                 # the title's world, made by _title_world
 e = None                 # the scripted eye, made by _init_view
 
 _BOLT_SET = {24: 'fx06.wcs', 25: 'fx08.wcs', 26: 'fx07.wcs',
-             27: 'fx06.wcs'}     # flight.py:62-63, numeric weapon types
+             27: 'fx06.wcs'}     # flight.py:63-64, numeric weapon types
 _EXPL_SET = ('fx01.wcs', 'fx02.wcs', 'fx03.wcs', 'fx09.wcs')
 
 
@@ -1894,7 +1859,7 @@ def _draw_scaled(fb, ss, frame, scale, x, y):
     y1 = min(112, y + rad + 1)
     if x0 >= x1 or y0 >= y1:
         return
-    inv = (1 << 24) // (s16 >> 8)      # flight.py:356
+    inv = (1 << 24) // (s16 >> 8)      # flight.py:438
     p = _P
     p[0] = x; p[1] = y
     p[2] = (hx << 16) + 0x8000; p[3] = (hy << 16) + 0x8000
@@ -1975,7 +1940,7 @@ def _right_shape(ob, dx, dy, dz, em, table):
 
 
 def _draw_object(fb, ob):
-    """flight.py:262-375 in the title's space. bk is 0, so the eye is the
+    """flight.py:344-457 in the title's space. bk is 0, so the eye is the
     camera and the backward step vanishes (dx / dy / dz are ob - e
     directly); the viewport is the whole screen. With the marker pass
     already having decided which objects reach the picture, flight's own
@@ -2173,7 +2138,7 @@ def _title_world():
     original clears a live world's ship states between title cycles; the
     port builds a new world, which achieves the same. The _mk / _dt marker
     lists survive the rebuild like the original's screenX and distance
-    arrays survive the reset. flight.py:101-117's direction frames
+    arrays survive the reset. world.py:144-158's direction frames
     (initialize_direction_view_frames, init.c) are built once here."""
     global w, _T, _CACHE, _dirv
     if _dirv is None:
@@ -2312,16 +2277,17 @@ def _intro_drawbackgroundships(fb):
                   cache.h[slot], rec[2:])
 
 
-def title(has_save, T, cache, txt, ai=None):
-    """Title_Sequence (title.c:135) for MainGame. Returns the menu's
-    selection (0 start, 1 continue) or -1 if B / MENU quit, and None when
-    the title art is missing so MainGame can show its static picture
-    instead. The asset names are the converter's outputs: ti0 the logo,
-    ti0geo its bounds, ti1 the font, ti1wd its widths, ti4 the menu."""
+def title(T, cache, txt, ai=None):
+    """The title cinematic (title.c:135) for MainGame. Returns True when
+    the art is there - whether the movie played to its end or the player
+    left it early - and None when the art is missing, so MainGame can
+    show its static picture instead. Either way the one menu the game
+    draws follows in MainGame.main_menu (ui.gfx_menu, docs/06 6.2). The
+    asset names are the converter's outputs: ti0 the logo, ti0geo its
+    bounds, ti1 the font, ti1wd its widths."""
     global _T, _CACHE, _AI, hold, _TXT
     if not (D.exists('ti0.wcs') and D.exists('ti0geo.wc') and
-            D.exists('ti1.wcs') and D.exists('ti1wd.wc') and
-            D.exists('ti4.wcs')):
+            D.exists('ti1.wcs') and D.exists('ti1wd.wc')):
         return None
     _T = T
     _CACHE = cache
@@ -2342,8 +2308,9 @@ def title(has_save, T, cache, txt, ai=None):
                                        # while the cinematic pumps
                                        # display.update, which runs an
                                        # engine tick (color.py:205-209);
-                                       # _menu returns it to False when
-                                       # the menu needs the pilot.
+                                       # title() returns it to False when
+                                       # the cinematic ends and MainGame's
+                                       # menu needs the pilot.
     # The engine tick is the push rate here: every wait loop calls
     # display.update, and each call spins to the next tick and blits
     # the buffer again (color.py:204-211). The panel scans that buffer
@@ -2360,11 +2327,15 @@ def title(has_save, T, cache, txt, ai=None):
     # flight.py:44-47 requires. Across the 62 ms schedule the title
     # now spans the original's own 99 seconds - the old 100 ms mapping
     # had run it at two and a half minutes, 1.6 times slow (device
-    # report). The menu keeps its 20 Hz - its button loop would read a
-    # press up to 100 ms late at 10.
+    # report). The main menu keeps its 20 Hz (ui.gfx_menu) - its button
+    # loop would read a press up to 100 ms late at 10.
     display.setFPS(10)
     fb = display.buffer
     _cinematic(fb)                       # False when the player skips;
+                                         # MainGame's menu follows either
+                                         # way, title.c:301-319
+    hold = False                         # the harness lets the pilot run
+                                         # again: the menu is outside this
+                                         # module now, not its own loop
     display.setFPS(20)
-    # the menu is reached either way, title.c:301-319
-    return _menu(_ttl_set('ti4.wcs'), has_save)
+    return True

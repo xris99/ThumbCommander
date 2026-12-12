@@ -600,7 +600,6 @@ class Converter:
         how much of the 320x200 original is kept (from the top)."""
         jobs = [
             # (output, file, section, frame, source rows)
-            ('title_128_96', 'TITLE.VGA', 5, 0, 200),
             ('recroom_128_96', 'RECROOM.VGA', 0, 0, 200),
             ('bar_128_61', 'RECROOM.VGA', 0, 0, 128),
             ('brief_128_61', 'BRIEFING.VGA', 0, 0, 128),
@@ -1307,15 +1306,23 @@ class Converter:
         x-accumulation. 2 pixels are added per glyph and 6 per space by
         the drawing code itself.
         section 3 -> ti3.wcs: the Earth the intro flies past.
-        section 4 -> ti4.wcs: the option graphics the title menu draws
-        - New Game frame 0, Continue frame 1 - at the region tops
-        48 + 43*i (title.c:327-330, 374-391).
+        section 4 -> ti4.wcs: the option graphics the main menu draws -
+        Start Vega Campaign frame 0, Continue Campaign frame 1, Start
+        Secret Missions frame 2 - at the region tops 48 + 43*i
+        (title.c:327-330, 374-391). The unified main menu shows more
+        options than the DOS menu ever could, so when the shape holds
+        exactly these three and section 1's font is converted, three
+        more frames are built in the same style by gfx.menu_extra_frames
+        - Start Secret Missions II, Options and Exit as frames 3..5
+        (tool/wc_menu_frames.py regenerates them from the assets alone).
         sections 6..17 -> ti06..ti17.wcs: the Origin FX opening intro
         (dos_intro.c): section 6 is the sky frame and the ORION logo
         tiles, 7..15 the nine orchestra actors, 16 the conductor, 17
         the fireworks. dos_intro.c indexes them as titleSections[i] =
-        section (i + 6). Section 5 frame 0 (the title picture) is
-        converted by convert_pictures."""
+        section (i + 6). Section 5 frame 0 is not converted: its title
+        picture served the static title screen, now retired."""
+        # section 1's outputs, kept for section 4's extra menu graphics
+        font_frames, font_widths = None, b''
         if self.has('TITLE.VGA'):
             pk = self.packet('TITLE.VGA')
             if len(pk) > 0:
@@ -1373,6 +1380,8 @@ class Converter:
                 self.log('  ti1 font %2d glyphs res 64 %6d bytes, '
                          'widths %d frames %d bytes'
                          % (len(glyphs), size, len(widths), wsize))
+                font_frames = scaled
+                font_widths = bytes(widths)
             else:
                 self.log('  font: TITLE.VGA has no section 1')
             if len(pk) > 3:
@@ -1389,6 +1398,13 @@ class Converter:
             if len(pk) > 4:
                 scaled = self.scaled_set(shape.decode_all(pk.section(4)),
                                          64)
+                if len(scaled) == 3 and scaled[1] is not None and \
+                        font_frames is not None:
+                    # the main menu (docs/06 6.2) offers more options
+                    # than the DOS shape holds buttons for: extend the
+                    # set with Secret Missions II, Options and Exit
+                    scaled = gfx.menu_extra_frames(scaled, font_frames,
+                                                   font_widths)
                 size = gfx.write_sprite_set(self.path('ti4.wcs'),
                                             scaled, 64)
                 self.total += size

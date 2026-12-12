@@ -120,9 +120,11 @@ verbatim ports of `death_sequence`, `ejection_sequence`,
 `titleseq.py` - the cinematic flying game.c's own title mission
 through world.py's physics (the canned sequences, the hazard chain,
 the explode-on-entry into the asteroid field), the eleven credits in
-the converted intro font and the button-driven New Game / Continue
-menu; the full `wc1_selfplay.py` run passes including the title,
-photographing all six stage shots (docs/06 6.2).
+the converted intro font. The menu is `ui.gfx_menu`, the one graphics
+menu shown at every start, on `ti4.wcs`' six button frames - three
+baked and three lettered with the intro font (docs/03 3.4); the full
+`wc1_selfplay.py` run passes including the title, photographing the
+five stage shots and the unified menu (docs/06 6.2).
 Medals, office, bar, barracks and endings not started.
 
 ## 7. Sound: sequencer and driver (chapters 8, 10) - PC

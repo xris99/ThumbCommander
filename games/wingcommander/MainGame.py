@@ -15,7 +15,7 @@
 #   wcdata.py    asset loaders        wcgfx.py  pixel loops (viper)
 #   wcmath.py    integer 3-D math     ui.py     menus and text pages
 #   scene.py     cutscene interpreter ("Meanwhile..." between series)
-#   titleseq.py  the opening cinematic and the title menu
+#   titleseq.py  the opening cinematic (the menu is ui.gfx_menu)
 #   introfx.py   the Origin FX startup intro (orchestra, Earth, logo)
 #
 # The game logic is derived from wc1-re and therefore GPL-3.0 (see
@@ -81,6 +81,10 @@ mem('code')
 OPT_FILE = 'wc_settings.json'
 SHIP_NAMES = (b'Hornet', b'Rapier', b'Scimitar', b'Raptor')
 CAMPAIGNS = (b'Wing Commander', b'Secret Missions', b'Secret Missions 2')
+CAMPAIGN_FRAMES = (0, 2, 3)    # ti4.wcs button of each campaign: the set
+                               # runs Vega, Continue, Secret, its sequel,
+                               # Options, Exit, so campaigns 1 and 2 skip
+                               # frame 1, which says "Continue Campaign"
 SFX = ('sfx_laser.ima', 'sfx_missile.ima', 'sfx_hit.ima', 'sfx_boom.ima',
        'sfx_pop.ima')
 
@@ -189,12 +193,11 @@ class Game:
 
     # --- title and main menu ----------------------------------------------------
     def static_title(self):
-        """The title picture: what shows when titleseq's art is missing,
-        and what back from the main menu replays."""
+        """The plain title screen: what shows when titleseq's art is
+        missing."""
         fb = display.buffer
         display.fill(0)
-        if not ui.backdrop('title_128_96.COL.bin', 16):
-            ui.text.centre(fb, b'WING COMMANDER', 50, ui.AMBER)
+        ui.text.centre(fb, b'WING COMMANDER', 50, ui.AMBER)
         ui.text.centre(fb, b'WING COMMANDER', 4, ui.AMBER)
         ui.small.centre(fb, b'THUMBYCOLOR EDITION  -  PRESS A', 118,
                         0xBDF7)
@@ -229,15 +232,11 @@ class Game:
         collect()
 
     def title(self):
-        """Title_Sequence (titleseq.title, title.c:135): the opening
-        cinematic, then the New Game / Continue menu. Returns True when
-        a campaign is ready to fly - New started or a save loaded - and
-        False to fall through to the main menu (left the menu, or the
-        title art is missing). The module is held only while it runs,
-        like a conversation or a funeral."""
-        import campaign
-        saved = campaign.State(self.ai)
-        has_save = saved.load() and saved.over == 0
+        """The opening cinematic (titleseq.title, title.c:135): the movie
+        only. The one menu, main_menu, is what follows the movie, whether
+        it played to its end or the player left it early - so nothing but
+        the static-picture fallback is decided here. The module is held
+        only while it runs, like a conversation or a funeral."""
         # A phase starts with the room entire. Everything a flight or
         # a cutscene ever held - flight and pilot code included, the
         # title never flies - is popped and collected here first, so
@@ -265,48 +264,47 @@ class Game:
             TXT = None
         import titleseq
         mem('title')
-        r = titleseq.title(has_save, self.T, CACHE, TXT, self.ai)
+        r = titleseq.title(self.T, CACHE, TXT, self.ai)
         CACHE.reset()                # the title's frames are done with
         del TXT                      # the canvas goes back to the heap
         del titleseq
         sys.modules.pop('titleseq', None)
         collect()
-        if r is None:
-            self.static_title()
-            return False
-        if r == 0:
-            self.st = campaign.State(self.ai)
-            self.st.campaign = 0
-            self.st.save()
-            return True
-        if r == 1 and has_save:
-            self.st = saved
-            return True
-        return False                    # B / MENU: title.c:432-436, :443
+        if r is None:                # the art is missing: the picture
+            self.static_title()      # plays the part of the cinematic
 
 
     def main_menu(self):
+        """The game's one menu - at every start of the run and on every
+        back, in the title menu's option graphics (ui.gfx_menu). Returns
+        True when a campaign is ready to fly, False when the player
+        chose Exit."""
         import campaign
         while True:
             saved = campaign.State(self.ai)
             has_save = saved.load() and saved.over == 0
             items = []
             acts = []
-            if has_save:
-                items.append(b'Continue')
-                acts.append(-1)
+            frames = []          # ti4.wcs: 0 Vega, 1 Continue, 2 Secret
+            if has_save:         # Missions, 3 its sequel, 4 Options,
+                items.append(b'Continue')   # 5 Exit - the last three
+                acts.append(-1)             # synthesized in frame 1's
+                frames.append(1)            # style by wc_menu_frames
             for c in range(3):
                 if D.exists('mod%d.wc' % c):
                     items.append(b'New: ' + CAMPAIGNS[c])
                     acts.append(c)
+                    frames.append(CAMPAIGN_FRAMES[c])
             items.append(b'Options')
             acts.append(10)
+            frames.append(4)
             items.append(b'Exit')
             acts.append(11)
-            k = ui.menu(b'WING COMMANDER', items, 0)
+            frames.append(5)
+            k = ui.gfx_menu(items, frames)
             if k < 0:
-                self.static_title()     # back replays the picture, not
-                continue                # the hundred-second cinematic
+                continue                # back re-shows the menu; the
+                                        # static title screen is retired
             a = acts[k]
             if a == -1:
                 self.st = saved
@@ -806,12 +804,12 @@ def main():
     game = Game()
     game.intro()               # the Origin FX opening, once per
                                # program start, before the title
-    go = game.title()          # the cinematic and its menu: straight
-    while True:                # into the campaign when one was picked
-        if not go and not game.main_menu():
+    game.title()               # the opening cinematic; the static
+                               # picture stands in when its art is gone
+    while True:                # the one menu, shown at every start
+        if not game.main_menu():
             break
         game.carrier()
-        go = False
     display.fill(0)
     display.update()
     reset()

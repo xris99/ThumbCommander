@@ -152,7 +152,7 @@ belonging to cutscenes.
 The device mechanics have one trap worth naming. `audio_stop` runs at
 every flight end (`MainGame.py:711`), and the engine's `stop()` must
 not close the files that `audio_open_id` registered at boot
-(`MainGame.py:177`): the tuples keep the open handles and `play_id`
+(`MainGame.py:181`): the tuples keep the open handles and `play_id`
 seeks back into them for every later replay. Closing a registered
 file ended the second flight of a session with a `ValueError` on its
 first sound - closed file, seek refused. It is device-only, since the

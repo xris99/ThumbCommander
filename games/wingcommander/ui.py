@@ -1,7 +1,9 @@
 # ui.py - menus and text pages shared by every screen of the game.
 
+from struct import unpack_from
 from thumby_engine.platform import (display, buttonA, buttonB, buttonU,
                                     buttonD, buttonMENU)
+import wcdata as D
 import wcgfx as G
 
 WHITE = 0xFFFF
@@ -120,6 +122,103 @@ def menu(title, items, sel=0, backdrop_=False, hint=None, pic=None):
         elif buttonA.justPressed():
             return sel
         elif buttonB.justPressed() or buttonMENU.justPressed():
+            return -1
+
+
+# --- the option graphics menu: the title menu's style, everywhere -------------
+#
+# aTitleMenuRegions (title.c:48-54) re-set to device pixels: the SDL
+# left 49 maps to 20 and the 43-row step maps to 21 (scramble's _cx and
+# _cy scaling). The buttons are 94x18, so the menu's longest list -
+# Continue, three campaigns, Options, Exit - spans six rows: from
+# MENU_Y they reach row 128 exactly, with their 3-row gaps. Every
+# option shows with its button at once and nothing scrolls. The DOS
+# menu showed frames 0 and 1 only; the one menu the game draws shows
+# every option, which is why ti4.wcs carries six frames
+# (tool/wc_menu_frames.py).
+MENU_X = 20
+MENU_Y = 5
+MENU_STEP = 21
+MENU_MAX = 6           # the longest list the menu ever builds
+
+gfx_set = None        # ti4.wcs, read into RAM once at first use
+gfx_scratch = None    # one button's pixels, claimed at the same moment
+
+
+def _gfx_menu_set():
+    """The menu's option graphics, or False when they are not there."""
+    global gfx_set, gfx_scratch
+    if gfx_set is None and D.exists('ti4.wcs'):
+        try:
+            ss = D.SpriteSet('ti4.wcs')
+            gfx_scratch = bytearray(ss.largest)
+            gfx_set = ss
+        except (OSError, MemoryError):
+            gfx_set = False
+    return gfx_set
+
+
+def fade_to_black(fb):
+    """FadeViewportPaletteToColour (title.c:492): eight halvings to
+    black, then the clear. Every menu leaves the screen this way."""
+    for _ in range(8):
+        G.dim_rows(fb, 0, 128)
+        display.update()
+    G.fill_rows(fb, 0, 128, 0)
+    display.update()
+
+
+def gfx_menu(items, frames):
+    """Pick one of `items` (bytes) with the title menu's option
+    graphics; frames gives the button graphic of each. Returns the
+    index, or -1 for back.
+
+    Every option shows at once: the list never outgrows MENU_MAX and
+    the buttons fill the screen, so there is no window to scroll. The
+    selection wraps at both ends, as the text menu's does, and the '>'
+    marker sits left of the selected button where the title menu put
+    it. A choice and a back both fade to black first (fade_to_black).
+    When the graphics cannot be had - ti4.wcs missing, no room for a
+    button's pixels, or more options than MENU_MAX fits - this is a
+    plain text menu instead."""
+    fb = display.buffer
+    n = len(items)
+    ss = _gfx_menu_set()
+    if ss is False or ss is None or ss.n < 6 or n > MENU_MAX:
+        return menu(b'WING COMMANDER', items)
+    display.setFPS(20)
+    sel = 0
+    wait_release()
+    dirty = True
+    while True:
+        if dirty:
+            dirty = False
+            display.fill(0)           # ClearViewport(cBlackColour) :373
+            for i in range(n):
+                off, w, h, hx, hy = unpack_from('<IBBbb', ss.table,
+                                                frames[i] * 8)
+                if off == 0:
+                    continue          # a shape slot the menu skips
+                ss.read(off, gfx_scratch)
+                G.blit_indexed(fb, pal, gfx_scratch, MENU_X - hx,
+                               MENU_Y + i * MENU_STEP - hy,
+                               w, h, 0, 128)
+            text.draw(fb, b'>', MENU_X - 9,
+                      MENU_Y + sel * MENU_STEP + 3, YELLOW)
+        display.update()
+        if buttonU.justPressed():
+            sel = (sel - 1) % n
+            dirty = True
+        elif buttonD.justPressed():
+            sel = (sel + 1) % n
+            dirty = True
+        elif buttonA.justPressed():
+            fade_to_black(fb)
+            wait_release()
+            return sel
+        elif buttonB.justPressed() or buttonMENU.justPressed():
+            fade_to_black(fb)
+            wait_release()
             return -1
 
 

@@ -21,8 +21,10 @@ really plays must paint a picture and be photographed. Screenshots
 of the stages are written to build/wc1_selfplay/ so the pictures can
 be checked by eye. The opening cinematic (docs/06 6.2, title.c's
 Title_Sequence) plays in full: the pilot is held off while it runs,
-and its stages - opening text, logo zoom, credits, close and menu -
-are photographed in turn.
+and its stages - opening text, logo zoom, credits and close - are
+photographed in turn. The one menu that follows it (ui.gfx_menu,
+docs/06 6.2) opens outside the wrapped call, so the pilot drives it
+with ordinary presses; it is photographed again as the run leaves it.
 
 The Origin FX startup intro (docs/06 6.2, dos_intro.c's
 SdlPlayDosStartupIntro) - the orchestra, the Earth behind it, the
@@ -156,10 +158,10 @@ def main():
     SCENE_MIN = {'stranded': 30}
 
     # the opening cinematic is photographed stage by stage; titleseq.stage
-    # names the one playing ('A'..'E', 'menu'; every stage has its own
+    # names the one playing ('A'..'E'; every stage has its own
     # shot now - the fly-by in 'B' is the part the user asked to see)
     STAGE_SHOT = {'A': 'titleA', 'B': 'titleB', 'C': 'titleC',
-                  'D': 'titleD', 'E': 'titleE', 'menu': 'titlemenu'}
+                  'D': 'titleD', 'E': 'titleE'}
 
     import talk
 
@@ -384,13 +386,12 @@ def main():
         if fm is not None and fm.Flight.__init__ is not init:
             fm.PACE = False                # a game turn every frame
             fm.Flight.__init__ = init
-        # docs/06 6.2: the title cinematic is a hard scene too, but its
-        # own menu is the one part the pilot has to drive (titleseq.hold
-        # goes False when the cinematic ends) - without that the run
-        # would sit in the menu forever with the breaker held off as
-        # long as a scene is named.
-        if state['scene'] is not None and not (state['scene'] == 'title'
-                                               and not titleseq.hold):
+        # docs/06 6.2: the title cinematic is a hard scene too, but the
+        # menu that follows it is not. ui.gfx_menu opens from MainGame
+        # once the wrapped titleseq.title has returned, so wrap() has
+        # cleared state['scene'] and the pilot drives the menu with its
+        # ordinary presses.
+        if state['scene'] is not None:
             # a hard scene is playing. color.py:205-209 runs an engine
             # tick inside every display.update(), and the scenes pump
             # the display by the thousands while they pace themselves -
@@ -458,6 +459,11 @@ def main():
             elif k == 20:
                 pressed['UP'] = True       # main menu: wrap to "Exit"
             elif k == 30:
+                # the unified menu (ui.gfx_menu) on screen with "Exit"
+                # picked: photograph it and record that its buttons
+                # really painted, for the checks after the run
+                state['menu_px'] = picture_full()
+                state['tshots']['mainmenu'] = True
                 shot('mainmenu')
                 pressed['A'] = True
         tb._current_keys = pressed
@@ -659,10 +665,16 @@ def main():
             print('[selfplay] FAILED: the intro was never played')
             code = 1
         for tag in ('titleA', 'titleB', 'titleC', 'titleD', 'titleE',
-                    'titlemenu'):
+                    'mainmenu'):
             if not state['tshots'].get(tag):
                 print('[selfplay] FAILED: no screenshot of %s' % tag)
                 code = 1
+        # the unified menu must have painted its button graphics when
+        # it was photographed at the end of the run (ui.gfx_menu)
+        if state.get('menu_px', 0) < 100:
+            print('[selfplay] FAILED: the main menu picture was black'
+                  ' (%d px)' % state.get('menu_px', 0))
+            code = 1
         for name in seen:
             rec = seen[name]
             print('[selfplay] %s: %d calls, picture %d px, text %d px'

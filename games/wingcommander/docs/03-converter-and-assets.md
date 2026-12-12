@@ -85,7 +85,7 @@ All little-endian. Loaders are in `wcdata.py`.
 | `bdrop.wc` | BRIEFING.VGA 0/6, RECROOM.VGA close-ups | `'WBD1', u8 n`, a key table of 2 bytes per entry (key = scene kind * 16 + conversation character, bit 0 = star field baked in), then n frames of 7,936 bytes, 128 x 62 palette indices |
 | `mid<NN>.wc` | MIDGAME.V0N | `'WCG1', u8 scene, u8 nvar, u16 npri, u32 pri_off`, the primary shape table (`npri x '<IBBbb'`), then `nvar x (6 x u16 counts + 5 x u32 offsets)`; objects `'<BBiiHhh'` with **x, y in original-pixel i32** (3.1's exception), a flat `'<BBh'` instruction stream, the secondary shape and the scene packet |
 | `comm.wc`, `comm2.wc` | COMMUNIC.DAT, COMMSM2.DAT | byte copies (currently unused) |
-| `*_128_NN.COL.bin` | TITLE / RECROOM / BRIEFING .VGA | the engine's picture format: `u16 w, h, frames, flags`, RGB565 rows |
+| `*_128_NN.COL.bin` | RECROOM / BRIEFING .VGA | the engine's picture format: `u16 w, h, frames, flags`, RGB565 rows |
 | `sfx_*.ima` | synthesised in `convert_sounds` | the engine's IMA-ADPCM format, 15,625 Hz; **not Origin data** |
 
 ### The sprite set (.wcs)
@@ -117,9 +117,10 @@ Talking heads with their close-up backdrops (`head<NN>.wc`,
 `bdrop.wc`), the scripted "Meanwhile" scenes (`mid<NN>.wc`) and the
 first group of hard-coded scenes (SCRAMBLE.VGA 0-9, PILOTANM.VGA 0-1
 and the PCSHIP cockpit panels, 6.2) and, following them, the funeral
-art (`fun.wcs`, `con.wcs`) and the title's logo and bars (`ti0.wcs`,
-`ti4.wcs`) are converted already; what is
-left is:
+art (`fun.wcs`, `con.wcs`) and the title's logo and menu buttons
+(`ti0.wcs`, `ti4.wcs` - the unified menu's six button frames, three
+of them synthesized at conversion time, 3.4) are converted already;
+what is left is:
 
 | Needed for | Source | Suggested output | Chapter |
 |-----------|--------|------------------|---------|
@@ -140,7 +141,13 @@ left is:
 3. **Add a `convert_<kind>` method** to `Converter`, call it from
    `run()`, write through `self.write` / `gfx.write_sprite_set` so the
    size total and `--preview` keep working. Give the file a 4-byte
-   magic with a version digit.
+   magic with a version digit. Where the packet has no picture to
+   give - the unified menu's three extra buttons are lettered with
+   the converted intro font into a copy of a baked one
+   (`gfx.menu_extra_frames`) - synthesize from what is already
+   converted, and keep a rebuild tool (`tool/wc_menu_frames.py`)
+   that fixes an already-built asset folder without re-running the
+   converter.
 4. **Budget it.** Print the size in the converter's log. Flash is
    shared with every other game; a picture at screen scale costs
    `w * h` bytes as indices (128 x 62 = 7.9 KB).
@@ -164,7 +171,7 @@ briefing packets 0.6 MB, the thirteen heads 192 KB, `bdrop.wc`
 109 KB, the four WC1 "Meanwhile" files 0.2 MB, the five SM2 scene
 files 0.7 MB, the first-group cutscene art 0.37 MB (`scr` 181 KB,
 `pil` 82 KB, the cockpit panels 113 KB), `fun.wcs` 22 KB and the
-title's `ti0.wcs`/`ti4.wcs` 12 KB, the rest about 0.3 MB. Still to
+title's `ti0.wcs`/`ti4.wcs` 16.5 KB, the rest about 0.3 MB. Still to
 be added, at screen scale and without compression: radio portraits
 under 50 KB; the songs 207 KB and the timbre bank 4 KB (8.1, 8.2);
 the BRIEFING.VGA and RECROOM.VGA scene art about 0.4 MB (297 KB and

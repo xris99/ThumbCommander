@@ -56,7 +56,7 @@
 # comments at each site, the standing ones being: no audio, no debris,
 # no shock wave, no mission state, the rest of the world frozen and
 # undrawn (the chase never touches the live world, so the stranding
-# check at MainGame.py:583 stays correct), per-pass velocities instead
+# check at MainGame.py:582 stays correct), per-pass velocities instead
 # of per-turn ones - the pass is the throttle's 62 ms while the turn
 # stays 100, so the per-turn numbers are scaled by PASS_MS / TURN_MS
 # in _per_pass below, and
@@ -132,7 +132,7 @@ CHASE_GAP = 700
 # by (25 << 8))
 GAP_DIV = 25 * 256
 # velocity conversion: one chase pass is S.STEP_MS ms, the throttle's
-# 62 (scramble.py:43), one flight turn is the turn's 100 ms; metres-
+# 62 (scramble.py:49), one flight turn is the turn's 100 ms; metres-
 # per-turn become metres-per-pass by the ratio PASS_MS / TURN_MS, so
 # the chase keeps the flight's own speed while presenting at the
 # faster rate. TURN_MS stays the flight's turn.
@@ -141,11 +141,11 @@ TURN_MS = 100
 
 # --- the flight, mirrored -------------------------------------------------
 # The chase's projection is flight.py's own: _draw_obj below mirrors
-# flight.py:262-375, _right_shape mirrors flight.py:194-230, _dirv
-# mirrors flight.py:103-117. The flight's constants and its truncating
+# flight.py:344-457, _right_shape mirrors flight.py:276-312, _dirv
+# mirrors world.py:144-158. The flight's constants and its truncating
 # divide stand here so the ejection never lands the flight module
 # again. The numbers are flight.py's: FX and FY at flight.py:50-51,
-# the colours :53-54, the explosion sets :65, tdiv :93-95.
+# the colours :53-54, the explosion sets :65, tdiv :110-112.
 
 FX = 64                 # flight.py:50 focal length in pixels, horizontal
 FY = 77                 # flight.py:51 vertical (the original's 1:1.2 pixels)
@@ -154,7 +154,7 @@ GREY = 0x8410           # flight.py:54
 _EXPL_SET = ('fx01.wcs', 'fx02.wcs', 'fx03.wcs', 'fx09.wcs')  # flight.py:65
 
 
-def _tdiv(a, b):        # flight.py:93-95: C division, truncates toward
+def _tdiv(a, b):        # flight.py:110-112: C division, truncates toward
     return a // b if a >= 0 else -((-a) // b)        # zero
 
 
@@ -169,7 +169,7 @@ class _Ob:
     """One chase object: the fields of world.py's Obj that the chase's
     camera, upkeep and projection touch, as a local snapshot. The live
     world is never read past setup and never written: the stranding
-    check after the scene (MainGame.py:583, check_stranded below) still
+    check after the scene (MainGame.py:582, check_stranded below) still
     sees the simulation's own positions."""
 
     def __init__(self):
@@ -327,7 +327,7 @@ _DIRV_N = 62
 
 def _dirv():
     """The direction-view bases of init.c's initialize_direction_view_frames
-    as flight.py:103-117 built them: the 62 shape directions (12 yaw
+    as world.py:144-158 built them: the 62 shape directions (12 yaw
     sectors x 5 pitch bands between them, plus straight up and straight
     down) as (right, up) pairs in the direction's own frame, clamped to
     the signed range of the 'h' array."""
@@ -378,7 +378,7 @@ def _right_shape(T, dv, ob, dx, dy, dz, em, table):
     else:
         idx = band * 12 + ys - 11
     # the eye's up in the object's frame, dotted against the direction's
-    # right and up (flight.py:218-222)
+    # right and up (flight.py:300-304)
     eux, euy, euz = M.to_frame(ob.m, em[3], em[4], em[5])
     b = idx * 6
     px = eux * dv[b] + euy * dv[b + 1] + euz * dv[b + 2]
@@ -409,7 +409,7 @@ _SETS = {}
 def _sset(name):
     """The sprite-set loader of flight.py:183-191 (Flight.sset) for the
     chase's own ship and fireball sets. A missing file is 0: flight draws
-    such an object as a dot instead (flight.py:320-328)."""
+    such an object as a dot instead (flight.py:402-410)."""
     s = _SETS.get(name)
     if s is None:
         if D.exists(name):
@@ -421,7 +421,7 @@ def _sset(name):
 
 
 def _draw_obj(fb, pal, cache, em, eye, ob, T, dv, pss, S):
-    """Project and draw one chase object exactly as flight.py:262-375 -
+    """Project and draw one chase object exactly as flight.py:344-457 -
     the port's verified mirror of transform_objects_to_your_view
     (geom.c:1227) - run with the eye at its true position: the cutscene
     has no game turn to preview, so there is no g step-back. flight's
@@ -431,24 +431,24 @@ def _draw_obj(fb, pal, cache, em, eye, ob, T, dv, pss, S):
     port's metre units) in the original's order - distance first, then
     the view z. At pass 70 the eye rides the pilot, so everything at
     zero distance hides behind him."""
-    ob.vis = False                    # flight.py:264
-    dx = (ob.x - eye.x) >> 8          # flight.py:267-269 with g = 0:
+    ob.vis = False                    # flight.py:346
+    dx = (ob.x - eye.x) >> 8          # flight.py:349-351 with g = 0:
     dy = (ob.y - eye.y) >> 8          # a cutscene has no step-back
     dz = (ob.z - eye.z) >> 8          # preview
     if dx > 40000 or dx < -40000 or dz > 40000 or dz < -40000:
-        return                        # flight.py:270 (no dy bound)
+        return                        # flight.py:352 (no dy bound)
     dist = M.mag(dx, dy, dz)
     if dist < eye.radius:             # geom.c:1262-1266
         return
-    vx, vy, vz = M.to_frame(em, dx, dy, dz)    # flight.py:272: the
+    vx, vy, vz = M.to_frame(em, dx, dy, dz)    # flight.py:354: the
     if vz < eye.radius:               # delta is NOT negated here -
         return                        # right_shape negates it itself;
     # geom.c:1276-1280 culls on the eye's radius, flight's 60 stands in
     # outside the view cone: skip, unless the object is big enough to
     # reach into the picture from there (a carrier alongside)
     if vz * 256 < dist * 0x94 and ob.radius * 3 < dist:
-        return                        # flight.py:276-279
-    sx = 64 + FX * vx // vz        # flight.py:280-281 at the picture's
+        return                        # flight.py:358-361
+    sx = 64 + FX * vx // vz        # flight.py:362-363 at the picture's
     sy = 64 - FY * vy // vz        # centre (no cockpit: 0..128, 16..112)
     c = ob.cls
     typ = ob.typ
@@ -456,10 +456,10 @@ def _draw_obj(fb, pal, cache, em, eye, ob, T, dv, pss, S):
     flip = 0
     ang = 0
     sset = None
-    if c == W.C_EXPLOSION:            # flight.py:299-301
+    if c == W.C_EXPLOSION:            # flight.py:381-383
         sset = _sset(_EXPL_SET[min(3, typ - W.OT_EXPLOSION0)])
         frame = ob.counter >> 1       # the original's animate_object step
-    elif c >= W.C_SHIP:               # flight.py:290-293, table 0: the
+    elif c >= W.C_SHIP:               # flight.py:372-375, table 0: the
         sset = _sset('sh%02d.wcs' % typ)    # dying ship is a player fighter
         frame, flip, ang = _right_shape(T, dv, ob, dx, dy, dz, em, 0)
     elif c == W.C_DEBRIS:             # the pilot: the original's DEBRIS
@@ -469,23 +469,23 @@ def _draw_obj(fb, pal, cache, em, eye, ob, T, dv, pss, S):
         return                        # the tumble is the pil02 animation
     # far off screen: the margin grows with the object's projected size,
     # so a big ship is not dropped while its hull still shows
-    mg = 100 + FX * ob.radius // vz        # flight.py:310-315, at the
+    mg = 100 + FX * ob.radius // vz        # flight.py:392-397, at the
     if sx < 0 - mg or sx > 128 + mg or \
             sy < S.PIC_Y0 - mg or sy > FULL_Y1 + mg:
         return                        # picture's margins
-    ob.vis = 0 <= sx < 128 and S.PIC_Y0 <= sy < FULL_Y1    # flight.py:316
+    ob.vis = 0 <= sx < 128 and S.PIC_Y0 <= sy < FULL_Y1    # flight.py:398
     dd = dist - ob.radius             # geom.c:1286-1289
     if dd < 1:
         dd = 1
-    slot = -1                         # flight.py:321-323
+    slot = -1                         # flight.py:403-405
     if sset:
         slot = cache.get(sset, frame)
     if slot < 0:
-        if ob.vis:                    # flight.py:325-328
+        if ob.vis:                    # flight.py:407-410
             display.setPixel(sx, sy, GREY)
         return
     res = cache.res[slot]
-    # 16.16 screen scale of the stored frame (flight.py:331-335; the cap
+    # 16.16 screen scale of the stored frame (flight.py:413-417; the cap
     # is the original's 0x2000 screen-scale ceiling, geom.c:1298-1299)
     s16 = ((ob.scale * 40 << 8) // (dd * res)) << 8
     cap = (32 * 64 << 16) // res
@@ -494,40 +494,40 @@ def _draw_obj(fb, pal, cache, em, eye, ob, T, dv, pss, S):
     w = cache.w[slot]
     h = cache.h[slot]
     hx = cache.hx[slot]
-    hy = cache.hy[slot]               # flight.py:336-339
+    hy = cache.hy[slot]               # flight.py:418-421
     if (max(w, h) * s16) >> 16 < 2 or s16 < 2048:
         if ob.vis:                    # too far to resolve: a point of
             col = WHITE if c == W.C_EXPLOSION else GREY
-            display.setPixel(sx, sy, col)   # flight.py:340-346
+            display.setPixel(sx, sy, col)   # flight.py:422-428
         return
-    ex = max(hx, w - hx)              # flight.py:347-348
+    ex = max(hx, w - hx)              # flight.py:429-430
     ey = max(hy, h - hy)
-    rad = ((M.mag(ex, ey, 0) * s16) >> 16) + 2       # flight.py:349
-    x0 = max(0, sx - rad)             # flight.py:350-353, clamped to
+    rad = ((M.mag(ex, ey, 0) * s16) >> 16) + 2       # flight.py:431
+    x0 = max(0, sx - rad)             # flight.py:432-435, clamped to
     x1 = min(128, sx + rad + 1)       # the whole picture instead of
     y0 = max(S.PIC_Y0, sy - rad)      # the cockpit's view rect
     y1 = min(FULL_Y1, sy + rad + 1)
     if x0 >= x1 or y0 >= y1:
         return
-    inv = (1 << 24) // (s16 >> 8)     # 16.16 source step (flight.py:356)
-    cs = M.icos(ang)                  # flight.py:357-358: the rotation
+    inv = (1 << 24) // (s16 >> 8)     # 16.16 source step (flight.py:438)
+    cs = M.icos(ang)                  # flight.py:439-440: the rotation
     sn = M.isin(ang)                  # comes straight from right_shape,
-    a = ((inv >> 6) * cs) >> 8        # unscaled (flight.py:359-360)
+    a = ((inv >> 6) * cs) >> 8        # unscaled (flight.py:441-442)
     b = ((inv >> 6) * sn) >> 8
-    if flip & 1:                      # flight.py:361-364: flip bit 1
+    if flip & 1:                      # flight.py:443-446: flip bit 1
         ua = -a; ub = -b              # mirrors the frame left-right
     else:
         ua = a; ub = b
-    if flip & 2:                      # flight.py:365-368: flip bit 2
+    if flip & 2:                      # flight.py:447-450: flip bit 2
         va = b; vb = -a               # swaps the scale axes
     else:
         va = -b; vb = a
-    p = _P13                          # flight.py:369-373
+    p = _P13                          # flight.py:451-455
     p[0] = sx; p[1] = sy
     p[2] = (hx << 16) + 0x8000; p[3] = (hy << 16) + 0x8000
     p[4] = ua; p[5] = ub; p[6] = va; p[7] = vb
     p[8] = x0; p[9] = y0; p[10] = x1; p[11] = y1
-    G.blit_rs(fb, pal, cache.buf[slot], w, h, p)   # flight.py:374
+    G.blit_rs(fb, pal, cache.buf[slot], w, h, p)   # flight.py:456
 
 
 # --- the eye's camera cases (spc.c:161-466) ----------------------------------
@@ -831,13 +831,13 @@ def _chase(ship, world, T, pal, cache, pss):
         # Draw_3Space_Frame (main.c:2010-2037): the stars (the original's
         # update_star_field :2019), the dust, then the objects sorted
         # far to near (sort_object_depth :2025 - the port's Manhattan
-        # approximation, as in flight.py:389-403)
+        # approximation, as in flight.py:470-484)
         if sky_obj is not None:
             sky_obj.draw(fb, display, eye.m, eye.x, eye.y, eye.z,
                          eye, True)
             sky_obj.draw(fb, display, eye.m, eye.x, eye.y, eye.z,
                          eye, False)
-        # far to near: the same sort flight.py:386-402 uses - collect
+        # far to near: the same sort flight.py:468-484 uses - collect
         # the Manhattan distances, sort ascending, draw from the far end
         # in so the nearer objects land on top. eventmgr.c's
         # sort_object_depth (:912 and :938 compare strictly) keeps the
@@ -1084,8 +1084,8 @@ def stranded():
     t0 = ticks_ms()
     esc = False
     drawn = 0
-    pic0 = S.PIC_Y0 if S is not None else 16    # scramble.py:41
-    step = S.STEP_MS if S is not None else 62   # scramble.py:48
+    pic0 = S.PIC_Y0 if S is not None else 16    # scramble.py:42
+    step = S.STEP_MS if S is not None else 62   # scramble.py:49
     for frame in range(400):                    # eject.c:210, 226
         if drawn == 0 and frame >= 160:         # :216-218
             ui.text.centre(fb, STRANDED_LINES[0], STRANDED_ROWS[0],

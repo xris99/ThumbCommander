@@ -33,7 +33,7 @@ Read `../README.md` first for what the game is and how to run it. Then:
 | 3-D view, cockpits, radar, displays | done |
 | Briefing / debriefing / bar conversations | text plus **talking heads** with lip sync, eye animation and the close-up backdrops; all branch tests work |
 | "Meanwhile..." scripted cutscenes between series | done (chapter 6 6.1); every object position checked step by step against the original interpreter |
-| Hard-coded cutscenes | first group done: hangar run, deck, launch door, fly-off, landing, death, ejection, stranded and funeral, plus the opening cinematic and title menu (chapter 6 6.2); medals, office, bar, barracks and endings not started |
+| Hard-coded cutscenes | first group done: hangar run, deck, launch door, fly-off, landing, death, ejection, stranded and funeral, plus the opening cinematic and the one graphics menu (chapter 6 6.2); medals, office, bar, barracks and endings not started |
 | Radio | four orders and a landing request with made-up lines; original table is converted (`comm.wc`) but unused (chapter 7) |
 | Music | none - format, driver and game rules documented (chapters 8, 10) |
 | Sound effects | five synthesised placeholders; original records documented (chapter 9) |

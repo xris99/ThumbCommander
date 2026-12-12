@@ -40,7 +40,7 @@
 #    draws dynamic overlays only).
 #  - phase A of the fly-off (launch.c:200-288), the 100-frame scripted
 #    3D approach, is ported in _approach below and runs when flyoff is
-#    handed the live flight world (MainGame.py:554; selfplay's
+#    handed the live flight world (MainGame.py:553; selfplay's
 #    single-argument call takes the B/C-only path). The objects are
 #    pinned at original-space screen positions instead of being
 #    projected, so the scene needs no 3-space transform engine;
@@ -381,7 +381,7 @@ def _approach(world, carrier, fighter, fb):
 def flyoff(ship, world=None):
     """ShowCarrierLaunchSequence (launch.c:164-446): phase A, the 3D
     scripted approach (_approach), when a live flight world is handed
-    in (MainGame.py:554 - the landing flow's own world, holding the
+    in (MainGame.py:553 - the landing flow's own world, holding the
     carrier the player landed on and the player's scale), then phases
     B and C: the fighter slides down the deck and swings out off the
     carrier's edge while the crew watch. flyoff(ship) alone (the
