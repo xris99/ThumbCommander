@@ -138,10 +138,10 @@ def wanted(i):
 
 # --- the screen -------------------------------------------------------------
 VOL_LEVELS = (0, 25, 50, 75, 100, 125, 150)
-ROWS = 11               # lines visible at once
-STEP = 8                # their pitch, in rows
+ROWS = 12               # lines visible at once
+STEP = 9                # their pitch, in rows (8-pixel font plus 1)
 TOP = 14                # the first line's row, under the title bar
-TRACK = 99              # the scrollbar's run, TOP to TOP+TRACK
+TRACK = 107             # the scrollbar's run, TOP to TOP+TRACK
 
 I_COCKPIT = NKEYS
 I_STICK = NKEYS + 1
@@ -217,9 +217,9 @@ class SettingsScreen:
         for i in range(top, min(n, top + ROWS)):
             if i == self.sel:
                 display.drawFilledRectangle(2, y - 1, 120, STEP, 0x0210)
-                ui.small.draw(fb, b'>', 3, y, ui.YELLOW)
-            ui.small.draw(fb, self.items[i], 8, y,
-                          ui.WHITE if i == self.sel else 0xBDF7)
+                ui.text.draw(fb, b'>', 3, y, ui.YELLOW)
+            ui.text.draw(fb, self.items[i], 8, y,
+                         ui.WHITE if i == self.sel else 0xBDF7)
             y += STEP
         if n > ROWS:
             h = min(TRACK, TRACK * ROWS // n)
