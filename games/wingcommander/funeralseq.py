@@ -20,13 +20,14 @@
 # (screens.c:1443-1445). Positions, velocities and sizes stay in
 # original-pixel units and are mapped only at the draw site.
 #
-# Not ported, on purpose:
-#  - the music (track 0x20, :1106-1108) and the sound effects 0x24
-#    "Atten-SHUN!", 0x1f loading, 0x1e the first volley, 0x1d the
-#    shots: the PC original has no sampled effects to convert;
-#  - the descent's music gate (:1368-1377): without music the
-#    playback mode is always 0, so the original's own fallback - the
-#    break at frame > 160 (:1364-1366) - is what runs;
+# Audio ownership and remaining differences:
+#  - MainGame starts track 0x20 with branch 1 before this module; the
+#    scene does not own another player. The cutscene effects 0x24
+#    "Atten-SHUN!", 0x1f loading, 0x1e the first volley and 0x1d the
+#    shots remain unwired; the DOS original has no sampled effects.
+#  - the descent's music gate (:1368-1377) is not connected to the
+#    player, so this port retains the original's frame > 160 fallback
+#    (:1364-1366) rather than claiming music-synchronized drawing;
 #  - pIntroFont (TITLE.VGA section 1, fetched at :1125): the port has
 #    no font sprites, so "THE END" uses the text font at row 43,
 #    centred, where print_subtitle places one line at y=56 (mono.c:219-222).
@@ -267,9 +268,9 @@ class _Funeral:
         return ok and not t.escaped
 
     def run(self):
-        """funeral_sequence without the music: the eulogy, the commands,
-        the volleys and the descent (cutscene.c:1103-1396). True returns
-        when a key ended the sequence."""
+        """funeral_sequence's drawing: the eulogy, commands, volleys and
+        descent (cutscene.c:1103-1396). MainGame owns the music. True
+        returns when a key ended the sequence."""
         if not self.ok:
             return False
         fb = display.buffer
@@ -345,8 +346,8 @@ class _Funeral:
 
     def _descent(self):
         """cutscene.c:1340-1368: the long walk down, frame by frame.
-        The music gate is not ported, so the playback-mode-0 fallback
-        at :1360-1364 decides: the loop stops once frame passes 160."""
+        The music gate is not connected, so the frame > 160 fallback at
+        :1360-1364 decides when the loop stops."""
         fb = display.buffer
         t0 = ticks_ms()
         frame = 0
@@ -363,8 +364,8 @@ class _Funeral:
             self.particle_dist += 1
             if frame == 110 and self.player:    # :1356-1358: the card,
                 self.show_end = 1               # players only
-            if frame > 160:                 # :1360-1364: no music, so
-                break                       # this break is what runs
+            if frame > 160:                 # :1360-1364: music-gate
+                break                       # fallback used by this port
             while ticks_diff(ticks_ms(), t0) < frame * S.STEP_MS:
                 if S._key():
                     self.esc = True

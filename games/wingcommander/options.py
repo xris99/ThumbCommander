@@ -163,17 +163,28 @@ class SettingsScreen:
     it - after saving keymap.json; the option dict is saved by the
     caller, which holds it."""
 
-    def __init__(self, opts, turn_ms, speed_names):
+    def __init__(self, opts, turn_ms, speed_names, audio=None):
         self.o = opts
         self.turn_ms = turn_ms
         self.names = speed_names
+        self.audio = audio
         self.sel = 0
         self.remap = -1
         self.dirty = True
         if 'volume' not in self.o:
             self.o['volume'] = 75
-        audio_set_volume(self.o['volume'])
+        self.set_audio_volume(self.o['volume'])
         self.build()
+
+    def set_audio_volume(self, value):
+        if self.audio is not None:
+            self.audio.set_audio_volume(value)
+        else:
+            audio_set_volume(value)
+
+    def set_audio_sound(self, enabled):
+        if self.audio is not None:
+            self.audio.set_audio_sound(enabled)
 
     # item text ---------------------------------------------------------
     def key_value(self, i):
@@ -259,6 +270,7 @@ class SettingsScreen:
             o['speed'] = (o.get('speed', 0) + 1) % len(self.turn_ms)
         elif s == I_SOUND:
             o['sound'] = 0 if o['sound'] else 1
+            self.set_audio_sound(o['sound'])
         elif s == I_VIBRATION:
             o['rumble'] = 0 if o['rumble'] else 1
             if o['rumble'] and rumble:
@@ -270,13 +282,14 @@ class SettingsScreen:
             except ValueError:
                 i = 1
             o['volume'] = VOL_LEVELS[i % len(VOL_LEVELS)]
-            audio_set_volume(o['volume'])
+            self.set_audio_volume(o['volume'])
             sleep_ms(200)
         elif s == I_RESET:
             reset_defaults()
             o.update({'cockpit': 1, 'invert': 0, 'sound': 1, 'rumble': 1,
                       'speed': 0, 'volume': 75})
-            audio_set_volume(o['volume'])
+            self.set_audio_sound(o['sound'])
+            self.set_audio_volume(o['volume'])
             sleep_ms(300)
         else:                       # BACK
             save_keymaps()

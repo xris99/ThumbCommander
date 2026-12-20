@@ -107,7 +107,8 @@
 #   drawing after each frame; the 10 Hz tick presents ten of them a
 #   second, a frame due inside a spent tick never reaching the screen
 #   (6.1's flicker fix).
-# - Music and sound (title.c's hooks) are not ported.
+# - Title music (track 23) is started by MainGame before this module;
+#   the title's in-world servicetrack/effects remain outside this scene.
 # - The harness wants a shot of the sphere-entry explosions, so phase D
 #   is held for four drawn turns after the entry before the credits
 #   begin; the original goes straight from the entry into the first
@@ -1165,9 +1166,9 @@ def _cinematic(fb):
     _set_up_action_sphere(16)            # title.c:184 (mission.c)
     _load_logo()                         # pTitleShape = packet(9, 0), :186
     _init_view()                         # initialize_scripted_view, :188
-    # spacetrack(0x17, 2, 1) (:187) and nFrameSkipCounter = 1 (:189) -
-    # music is not ported; the 1 frame skip is the port's one turn per
-    # picture frame, paced at S.STEP_MS like every scene outside flight.
+    # spacetrack(0x17, 2, 1) (:187) is requested by MainGame as track
+    # 23. nFrameSkipCounter = 1 (:189) is the port's one turn per picture
+    # frame, paced at S.STEP_MS like every scene outside flight.
 
     # --- phase A: title.c:191-205, 25 frames of black silhouettes with
     # the opening text. CheckEscaped sits inside the draw gate (:200);
@@ -1352,7 +1353,8 @@ def _Update3Space():
     (:557), house_keep_objects (:558), update_objects_in_space (:564),
     set_eye_direction_and_position (:573), nCurrentSpaceFrameValue++
     (:576). The SWC flight early-return (:559-563) is that build's code
-    and the servicetrack (:574) is music - neither is ported.
+    and the servicetrack (:574) is flight music, deliberately disabled
+    here along with flight background music generally.
     update_objects_in_space is world.py's port of spc.c:1026-1067 (both
     loops, re-read this session and unchanged from the transcription):
     loop one animates class > PLANET, collides / rotates class >=

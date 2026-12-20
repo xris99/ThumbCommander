@@ -1,9 +1,12 @@
 # 8. Music
 
-Nothing is implemented. This chapter is the specification: the song
-format, the instrument format, how the original AdLib driver turns
-both into register writes, and the rules by which the game picks and
-changes music. Chapter 10 turns it into a design for the ThumbyColor.
+This chapter specifies the song format, the instrument format, how the
+original AdLib driver turns both into register writes, and the rules by
+which the game picks and changes music. The port now implements the
+FM renderer and menu/scene sequencer in `wcaudio.py` and `wcmusic.py`;
+`MainGame` owns their lifetime and starts the out-of-flight cues. Flight
+background music remains intentionally disabled. Chapter 10 retains the
+device design and the measurements still required.
 
 The DOS game's music system is Origin's **OriginFX**: standard MIDI
 files with a few private control events, played by a driver
@@ -347,6 +350,24 @@ becomes 1; the flight code reads that flag.
 | 38 | 24 | loop, exits | medal ceremony, medal 3 |
 | 39 | 17 | loop, exits | medal ceremony, medals 0 and 1 |
 | 40 | 17 | loop, exits | medal ceremony, medals 2 and 4 |
+
+The port keeps one phase-owned player in `MainGame`; it does not create
+a second audio module in each scene. The scene entry points request the
+tracks above: intro 19, title/main menu 23, briefing 25, flight plan 26,
+hangar 27, launch/fly-off 28, landing 29, bar/kill board 30, ejection
+31, death/funeral 32 (branches 0/1), debriefing and "Meanwhile" 33/34,
+barracks/service record 35, and medal pages 38/39/40. Options keeps the
+current scene's track. The colonel's office (track 36) is not implemented
+yet. A missing scene-art file no longer suppresses the requested music.
+Flight tracks 0-18 are deliberately not started.
+
+On the PC the shared player outputs mono signed 16-bit PCM at 15,625 Hz
+on pygame channel 1 in 512-sample blocks. It starts an idle channel with
+`play()` and queues later blocks with `queue()`; output failures are kept
+in `_output_error`, and the phase owner closes the player instead of
+reporting a dead stream as playing. The Thumby path retains its 64-sample
+blocks and PWM output. Mixer tests establish rendered PCM, not physical
+speaker audibility.
 
 "Good mission" for the debriefing: the player's mission score is more
 than 70 % of the full score (`DeBriefing`, `src/cmpgn.c`).

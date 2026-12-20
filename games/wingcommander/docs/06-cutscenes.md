@@ -54,9 +54,10 @@ the two hard-coded endings 0x40 / 0x41 as text pages
    `variant + 5`);
 4. fade to black, stop the music.
 
-`scene.show` (scene.py:608-663) implements this verbatim except for
-the music - the port has none yet. The word is the converted
-`meanwhile_128_62.COL.bin` held for `100 * 1000 // 60` ms
+`scene.show` (scene.py:608-663) implements the picture and timing;
+`MainGame.meanwhile` requests track 33 or 34 before calling it (8.6).
+The word is the converted `meanwhile_128_62.COL.bin` held for
+`100 * 1000 // 60` ms
 (`WaitForSceneAdvance`), the director and interpreter run below it,
 and the fade is eight `wcgfx.dim_rows` passes over the picture rows
 followed by the black fill (6.3).
@@ -453,10 +454,11 @@ bytes) and the title's logo, intro font and menu buttons 18.5 KB (`ti0.wcs`,
 `ti0geo.wc`, `ti1.wcs`, `ti1wd.wc`, `ti4.wcs`).
 
 Deliberately not ported, each noted in the module header so the scene
-can still be read against its C function: the scenes' music and sound
-effects (chapters 8 and 9); the death scene's 60-frame 3-D aftermath (`screens.c:1743-1756` - the
-flight has already shown the kill that killed you); the launch's
-animated cockpit instruments - `update_cockpit` (`cockpt.c:3151`)
+can still be read against its C function: the scenes' local sound
+effects (chapters 8 and 9), the death scene's 60-frame 3-D aftermath
+(`screens.c:1743-1756` - the flight has already shown the kill that
+killed you); the launch's animated cockpit instruments -
+`update_cockpit` (`cockpt.c:3151`)
 draws the scanner, readouts and pilot as dynamic overlays over the
 dumped space buffer, never the frame art. Of these overlays only the
 pilot's hand on the flight stick is ported - `flight.draw_pilot_hand`
@@ -598,9 +600,9 @@ stepping -4 after each draw while it is above 16 (`:225`,
 `:235-236`), eleven credit blocks of 70 drawn frames plus 40 of
 rendering (`:257`, `:275`, `nIntroCreditCount` 11 at `:22`) and 150
 to close (`:289`) - 1595 frames on the throttle's 62 ms pass, the
-original's own 99 seconds, about a minute and a half; the title
-music, 165 s (docs/08-music.md, track 23), is not ported and in the
-original it carried on into the menu. Every rendered frame waits for
+original's own 99 seconds, about a minute and a half; MainGame starts
+the title music, 165 s (docs/08-music.md, track 23), before this scene
+and it carries on into the menu. Every rendered frame waits for
 its boundary there (`_pace`, `titleseq.py`), the step clock the
 scenes outside flight run on; in the original every pass is a turn
 and a picture (`nFrameSkipCounter` pinned to 1 at `:189`). On the
@@ -719,8 +721,9 @@ and Continue really loads a saved campaign here, which the DOS build
 never allowed (`menuOptions[2]` stays -1, `:432-434`; `main.c:375-379`
 has no case 1). When `ti4.wcs` cannot be had - missing, fewer than
 six frames, or no room for a button's pixels - the menu is a plain
-text one instead. The music and sound hooks (`:159`, `:187`,
-`:302-303`, `:316`) are not ported, as everywhere in this chapter.
+text one instead. The original menu's local sound hooks (`:159`, `:187`,
+`:302-303`, `:316`) are not ported. MainGame separately owns title and
+main-menu track 23 through this menu (8.6).
 
 ## 6.3 Things the scenes rely on that the port lacks
 

@@ -38,8 +38,9 @@
 # black at the head of every pass and every chase pass.
 #
 # Not ported, documented in docs/06 6.2:
-#  - the music (track 0x1f) and the seat sounds (sfx 0x21, 0x22, the
-#    explosion at chase frame 10 with sfx 4);
+#  - the seat sounds (sfx 0x21, 0x22, the explosion at chase frame 10
+#    with sfx 4).  MainGame owns music track 0x1f and supplies the
+#  leave_music callback used at the chase boundary;
 #  - the palette fade to black at the end of both scenes: the port
 #    dims with G.dim_rows and clears black, as elsewhere in the port.
 #  - the stranded text uses the ui.text font, not pIntroFont: the
@@ -53,7 +54,8 @@
 # behind him, and the camera chasing in for the fly-by. The port runs
 # the same camera, script and projection maths on three local objects
 # (pilot, ship, one fireball); deviations are listed in the module
-# comments at each site, the standing ones being: no audio, no debris,
+# comments at each site, the standing ones being: no scene sound effects,
+# no debris,
 # no shock wave, no mission state, the rest of the world frozen and
 # undrawn (the chase never touches the live world, so the stranding
 # check at MainGame.py:582 stays correct), per-pass velocities instead
@@ -926,7 +928,7 @@ def _rot_step(ob):
     M.fix(m)
 
 
-def eject(ship, world=None, T=None, pal=None, cache=None):
+def eject(ship, world=None, T=None, pal=None, cache=None, leave_music=None):
     """ejection_sequence. Stage 1 (eject.c:52-80): the seat bursts down
     the cockpit, drawn three layers deep (primary frame, optional
     secondary, and frame 5 one row lower every pass) while the descent
@@ -1030,6 +1032,9 @@ def eject(ship, world=None, T=None, pal=None, cache=None):
     # the chase (eject.c:143-181) only after a clean stage 2 (:142's
     # guard); it draws its own pictures and takes its own cut
     if not esc and pss is not None:
+        # eject.c:143 calls SetMusBreakpt immediately before the chase.
+        if leave_music is not None:
+            leave_music()
         esc = _chase(ship, world, T, pal, cache, pss)
     ui.wait_release()
     # eject.c:190-194: fade to black and clear the screen

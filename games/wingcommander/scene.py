@@ -606,9 +606,9 @@ def advance(ms):
 
 
 def show(scene, variant, st, ai, out=None, series=None):
-    """ShowMeanwhileTransition verbatim (pilot.cpp:36-75), minus the
-    music track (0x21 + variant) - the port has no music yet. Empty
-    variants (no packet, no animations) show the word and fade."""
+    """ShowMeanwhileTransition verbatim (pilot.cpp:36-75). MainGame
+    starts track 0x21 + variant before calling this drawing module.
+    Empty variants (no packet, no animations) show the word and fade."""
     fb = display.buffer
     S = D.Scene(scene)
     per, nanim, ninstrs, objs, ins, tbl, pkt = load_variant(S, variant)

@@ -24,24 +24,23 @@
 # draw site, like every other scene (scramble.py:16-25).
 #
 # Deliberate deviations, all documented:
-#  - music: the port has no music engine, so the original's
-#    synchronizedMusic is false and its own unsynchronized fallback
-#    (dos_intro.c:328-347) is what runs. The original's opening
-#    DrawOrchestra(0) frame is still drawn before the fallback loops,
-#    so frame 0 appears twice exactly as in the C.
+#  - music: MainGame starts track 19 before this module and owns the
+#    player. This scene does not query the player's sequence position,
+#    so the original's synchronizedMusic gates remain unsynchronized and
+#    its own fallback (dos_intro.c:328-347) paces the drawing. The
+#    original's opening DrawOrchestra(0) frame is still drawn before the
+#    fallback loops, so frame 0 appears twice exactly as in the C.
 #  - rate: the original ran the FX music-synchronized, so its length is
 #    the Origin FX track's 25 seconds (docs/08-music.md, cue 19; it is
-#    measured at about 24). The port has no music, so it paces the same
-#    frames evenly across that span: 140 ms a picture, all ~177 of them
-#    over 25 seconds. The wait
-#    between pictures also watches for buttons so a press can cut the
-#    intro immediately - CheckEscaped is continuously true in the
+#    measured at about 24). The port paces the same frames evenly across
+#    that span: 140 ms a picture, all ~177 of them over 25 seconds. The
+#    wait between pictures also watches for buttons so a press can cut
+#    the intro immediately - CheckEscaped is continuously true in the
 #    original.
 #  - input: CheckEscaped reads any button (A/B/MENU), as every loop in
 #    every port scene does; the port's `run` flag is the original's
 #    `running`, and once it is 0 every remaining phase short-circuits.
-#  - sound: dos_intro.c itself plays no effects (its music call is not
-#    ported, same convention as funeralseq.py:23-32).
+#  - sound: dos_intro.c itself plays no effects; none are invented here.
 #  - frames stream through scramble.py's shared scratch (S._read); the
 #    biggest piece here is the 128x62 sky, within the 128x96 scratch.
 
@@ -301,9 +300,8 @@ def play():
     G.fill_rows(fb, 0, 128, 0)     # DrawFilledViewportRect black (:285)
     ui.wait_release()              # ClearInputKeyState + Flush (:287-288)
 
-    # no music engine: introMusic is 0 and synchronizedMusic is 0, so
-    # every music gate in the C is never reached and the unsynchronized
-    # paths run (the original's own fallback).
+    # MainGame plays track 19 independently. This scene does not query
+    # its sequence position, so the unsynchronized fallback paths run.
     run = [True]                   # the original's `running`
     t0 = ticks_ms()
     frameNo = [0]                  # the port's presentation schedule
@@ -346,8 +344,8 @@ def play():
         present()
         af += 1
 
-    # :349-354: the conductor's cues. Cue 20 would follow a music sync
-    # wait (:355-371); without music the C never reaches it.
+    # :349-354: the conductor's cues. The music-sync wait (:355-371)
+    # is not connected to the MainGame player in this scene.
     cf = 0
     while run[0] and cf < 20:
         _drawCue(fb, sec, planet, cf)

@@ -3,9 +3,10 @@
 This folder is the handover for whoever continues the port (a person or
 another model). It explains where the game comes from, how its data is
 read and converted, how the running game works, and - in most detail -
-the parts that are **not built yet**: the radio, music, the original
-sound effects, and the hard-coded scenes that have not been started
-(6.2: medals, office, bar, barracks, endings).
+the parts that are **not built yet**: the radio and the hard-coded
+scenes that have not been started (6.2: medals, office, bar, barracks,
+endings). The FM menu/scene music and original flight effects now have
+phase-owned implementations; register-level and device validation remains.
 
 Read `../README.md` first for what the game is and how to run it. Then:
 
@@ -35,8 +36,8 @@ Read `../README.md` first for what the game is and how to run it. Then:
 | "Meanwhile..." scripted cutscenes between series | done (chapter 6 6.1); every object position checked step by step against the original interpreter |
 | Hard-coded cutscenes | first group done: hangar run, deck, launch door, fly-off, landing, death, ejection, stranded and funeral, plus the opening cinematic and the one graphics menu (chapter 6 6.2); medals, office, bar, barracks and endings not started |
 | Radio | four orders and a landing request with made-up lines; original table is converted (`comm.wc`) but unused (chapter 7) |
-| Music | none - format, driver and game rules documented (chapters 8, 10) |
-| Sound effects | five synthesised placeholders; original records documented (chapter 9) |
+| Music | FM menu/sequencer and out-of-flight cues implemented; PC self-play with converted assets passes; flight background music intentionally disabled; register/device validation pending |
+| Sound effects | original 36-record FM player and main flight mappings implemented; lock, menu and cutscene effects remain (chapter 9) |
 | Real hardware | runs on a ThumbyColor: menus, briefing, flight, landing, a second sortie. 63 KB of heap free while flying (chapter 12). **Frame rate has not been measured** |
 | Real MicroPython | confirmed by the same run |
 
@@ -88,7 +89,7 @@ out of the DOS binaries, this project did not.
 | RAM | 520 KB total, of which 231 KB of MicroPython heap are free when the game starts (measured). The game's code takes about 80 KB of that, its fixed buffers 42 KB - see chapter 12 before planning any buffer |
 | Flash | 16 MB, shared by firmware, all games and their assets (this game's assets: about 4.4 MB) |
 | Screen | 128 x 128, RGB565, `display.buffer` is a `bytearray` |
-| Sound | one PWM output (GPIO 23); the engine plays one IMA-ADPCM stream from a viper loop on core 1 |
+| Sound | one PWM output (GPIO 23); Wing Commander uses the phase-owned FM renderer, while the engine's IMA-ADPCM path remains available to other games |
 | Code | MicroPython about 1.27; `@micropython.viper` / `.native` allowed; `.mpy` built with `-march=armv7emsp` |
 | Screen layout used | rows 0-15 status bar, rows 16-111 the 128x96 picture, rows 112-127 status bar |
 

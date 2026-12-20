@@ -15,7 +15,7 @@
 # STEP_MS; any button breaks the loop (screens.c:1731-1732).
 #
 # Not ported, documented in docs/06 6.2:
-#  - the music (track 0x20) and the explosion sound effect (:1713);
+#  - the explosion sound effect (:1713). MainGame owns music track 0x20;
 #  - the 60-frame 3D aftermath after the face (screens.c:1743-1756,
 #    new_view(4, 0) with the explosion at frame 2): the flight has
 #    already shown the kill that killed you;

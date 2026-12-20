@@ -22,8 +22,7 @@
 # LICENSE.txt in this directory).
 
 from thumby_engine.platform import (display, IS_THUMBY_COLOR, buttonA,
-                                    buttonB, buttonMENU, audio_open_id,
-                                    audio_set_volume, audio_stop)
+                                    buttonB, buttonMENU, audio_set_volume)
 from thumbyHardware import reset
 from gc import collect, mem_free
 import json
@@ -85,10 +84,6 @@ CAMPAIGN_FRAMES = (0, 2, 3)    # ti4.wcs button of each campaign: the set
                                # runs Vega, Continue, Secret, its sequel,
                                # Options, Exit, so campaigns 1 and 2 skip
                                # frame 1, which says "Continue Campaign"
-SFX = ('sfx_laser.ima', 'sfx_missile.ima', 'sfx_hit.ima', 'sfx_boom.ima',
-       'sfx_pop.ima')
-
-
 def gc_pace():
     """Collect whenever half of the free heap has been used up again,
     instead of only when it is full: garbage then never spreads over
@@ -174,16 +169,18 @@ class Game:
         self.ai = D.Ai()
         self.pal = bytearray(D.load('pal.wc'))
         ui.setup(D.Font(2), D.Font(1), self.pal)
-        self.sfx = False
+        # Audio is optional and phase-owned.  In particular, do not open
+        # the old sample handles at boot: the FM player reads tim.wc and
+        # sfx.wc only while a menu or flight actually needs them.
+        self.sfx = bool(IS_THUMBY_COLOR and D.exists('tim.wc') and
+                        D.exists('sfx.wc'))
+        self.audio = None
+        self.audio_track = -1
+        self.audio_branch = -1
+        self.music_request = (-1, True, 0)
         if IS_THUMBY_COLOR:
-            ok = 0
-            for i in range(len(SFX)):
-                if D.exists(SFX[i]):
-                    if audio_open_id(D.A + SFX[i], i) >= 0:
-                        ok += 1
-            self.sfx = ok == len(SFX)
-            # The saved loudness, 75 percent by default; the options
-            # menu steps it through 0, 25, 50, 75, 100, 125, 150.
+            # Keep the engine's volume in sync for any legacy cutscene
+            # audio; the new FM player is set by set_audio_volume too.
             audio_set_volume(self.opts.get('volume', 75))
         self.st = None
         self.camp = None
@@ -194,10 +191,96 @@ class Game:
         display.setFPS(20)
         mem('ready')
 
+    # --- phase-owned FM audio -------------------------------------------------
+    def _new_music_player(self):
+        # Keep the import local: once the player exists, no module global is
+        # needed by the scene, and _unload_audio_modules can really pop it.
+        import wcmusic
+        player = wcmusic.MusicPlayer(music=True, start_output=False,
+                                     root=D.A)
+        del wcmusic
+        return player
+
+    def _unload_audio_modules(self):
+        audio = self.audio
+        self.audio = None
+        self.audio_track = -1
+        self.audio_branch = -1
+        try:
+            if audio is not None:
+                audio.close()
+        except Exception:
+            # A missing/closed output backend must not strand the scene.
+            pass
+        del audio
+        # A live Player keeps its class and module globals alive.  Drop the
+        # instance first, then pop both modules and collect their code.
+        sys.modules.pop('wcmusic', None)
+        sys.modules.pop('wcaudio', None)
+        collect()
+
+    def _play_music(self, number, loop=True, branch=0):
+        """Start a scene song, or keep the current one if it is unchanged."""
+        self.music_request = (number, loop, branch)
+        if not self.opts.get('sound', 1):
+            self._stop_music(clear=False)
+            return False
+        if number < 0 or not self.sfx or not D.exists('mus.wc'):
+            return False
+        if self.audio is not None and self.audio_track == number and \
+                self.audio_branch == branch and self.audio.music_playing:
+            if self.audio._output and self.audio._output_error is None:
+                return True
+            # The sequencer may still be alive, but a dead mixer is not a
+            # successfully playing scene.  Restart the output below.
+        try:
+            if self.audio is None:
+                self.audio = self._new_music_player()
+            else:
+                # Restart even for the same song when its branch changes.
+                self.audio.unload_song()
+                self.audio_track = -1
+            self.audio.set_volume(self.opts.get('volume', 75))
+            self.audio.set_branch(branch)
+            if not self.audio.play_music(number, loop):
+                self._unload_audio_modules()
+                return False
+            if not self.audio._output and not self.audio._start_output():
+                self._unload_audio_modules()
+                return False
+            if self.audio._output_error is not None:
+                self._unload_audio_modules()
+                return False
+            self.audio_track = number
+            self.audio_branch = branch
+            return True
+        except Exception:
+            self._unload_audio_modules()
+            return False
+
+    def _stop_music(self, clear=True):
+        self._unload_audio_modules()
+        if clear:
+            self.music_request = (-1, True, 0)
+
+    def set_audio_volume(self, value):
+        if self.audio is not None:
+            self.audio.set_volume(value)
+        if IS_THUMBY_COLOR:
+            audio_set_volume(value)
+
+    def set_audio_sound(self, enabled):
+        self.opts['sound'] = 1 if enabled else 0
+        if not enabled:
+            self._stop_music(clear=False)
+        elif self.music_request[0] >= 0:
+            self._play_music(*self.music_request)
+
     # --- title and main menu ----------------------------------------------------
     def static_title(self):
         """The plain title screen: what shows when titleseq's art is
         missing."""
+        self._play_music(23)
         fb = display.buffer
         display.fill(0)
         ui.text.centre(fb, b'WING COMMANDER', 50, ui.AMBER)
@@ -227,11 +310,13 @@ class Game:
         # plays - a still picture pushed once per wait instead of
         # twice - and the menu and the scenes have their 20 back after.
         display.setFPS(10)
+        self._play_music(19, loop=False)
         import introfx
         introfx.play()
         display.setFPS(20)
         del introfx
         sys.modules.pop('introfx', None)
+        self._stop_music()
         collect()
 
     def title(self):
@@ -257,6 +342,7 @@ class Game:
         CACHE.reset()
         collect()
         mem('pop')
+        self._play_music(23)
         # The title's canvas, 14 KB in one block, is the title's own:
         # claimed now while the heap is fresh and given back whole when
         # the title ends. If the ask fails, titleseq runs its
@@ -282,6 +368,7 @@ class Game:
         back, in the title menu's option graphics (ui.gfx_menu). Returns
         True when a campaign is ready to fly, False when the player
         chose Exit."""
+        self._play_music(23)
         import campaign
         while True:
             saved = campaign.State(self.ai)
@@ -334,7 +421,7 @@ class Game:
         import flight
         import options
         scr = options.SettingsScreen(self.opts, flight.TURN_MS,
-                                     flight.SPEED_NAMES)
+                                     flight.SPEED_NAMES, self)
         scr.run()
         save_opts(self.opts)
         # Let the flight code go again when the menu closes -
@@ -357,6 +444,7 @@ class Game:
         self.camp = D.Campaign(st.campaign)
         sel = 0
         while True:
+            self._play_music(35)
             if st.over or st.series < 1:
                 return True
             mis = D.Mission(st.campaign, st.series, st.mission)
@@ -387,7 +475,8 @@ class Game:
             elif sel == 4:
                 self.options()
 
-    def talk(self, title, mis, which, picture, out=None, map_draw=None):
+    def talk(self, title, mis, which, picture, out=None, map_draw=None,
+             music=None):
         """One conversation of this mission's packet. The packet (up to
         some 15 KB), the head and the backdrop are the conversation's
         own: claimed when it starts, given back whole when it ends, so
@@ -399,6 +488,9 @@ class Game:
         for m in ('flight', 'ai', 'world', 'wcmath', 'sky', 'scene'):
             sys.modules.pop(m, None)
         collect()
+        if music is None:
+            music = 30 if title == b'REC ROOM' else 25
+        self._play_music(music)
         import talk
         st = self.st
         pk = D.briefing_packet(st.campaign, st.series, st.mission)
@@ -410,6 +502,7 @@ class Game:
         collect()
 
     def rec_room(self, mis):
+        self._play_music(30)
         k = 0
         while True:
             k = ui.menu(b'REC ROOM', [b'The bartender', b'Left table',
@@ -419,6 +512,7 @@ class Game:
             self.talk(b'REC ROOM', mis, 2 + k, 'bar_128_61.COL.bin')
 
     def kill_board(self):
+        self._play_music(30)
         st = self.st
         rows = []
         for i in range(len(st.pilots)):
@@ -444,6 +538,9 @@ class Game:
         ui.wait_key()
 
     def record(self):
+        # This is the barracks service-record page, not the colonel's
+        # office (track 36, whose office scene is not implemented yet).
+        self._play_music(35)
         st = self.st
         lines = [self.ai.ranks[min(4, st.rank)] + b' ' + st.name.encode(),
                  b'Callsign ' + st.callsign.encode(),
@@ -481,8 +578,10 @@ class Game:
         # flight (world.py:465, 488).
         ship = mis.ship(mis.player_ship)[0]
         import scramble, launchseq
+        self._play_music(27, loop=False)
         scramble.hangar()            # PlayScrambleHangarScene :337
         scramble.deck(ship)          # scramble() :341
+        self._play_music(28, loop=False)
         launchseq.door(ship)         # LaunchPlayerShip() :354
         launchseq.cleanup()          # let go of the sets: the scenes
                                      # after the flight load them again
@@ -504,6 +603,7 @@ class Game:
         if result == W.R_ABORT:
             return
         if result == W.R_DEAD:
+            self._play_music(32, branch=0)
             import deathseq          # the death scene draws with
                                      # scramble's helpers: scramble
                                      # lands again for it (docs/12
@@ -518,6 +618,7 @@ class Game:
             sys.modules.pop('scramble', None)
             sys.modules.pop('deathseq', None)
             collect()
+            self._play_music(32, branch=1)
             self.funeral(1)          # funeral_sequence (:407): the
                                      # player's own honour guard, played
                                      # before the campaign is ended
@@ -536,6 +637,10 @@ class Game:
             # the carrier's frame, position and radius and the player's
             # scale; without it flyoff plays the deck slide alone, as
             # the selfplay harness calls it (wc1_selfplay.py:220).
+            # ShowCarrierLaunchSequence starts the launch fanfare (28),
+            # then landing starts its own fanfare (29), as in launch.c
+            # and cutscene.c.  Do not use the landing track for both.
+            self._play_music(28, loop=False)
             import launchseq, scramble   # re-claim what fly() let go
                                          # after the flight (docs/12
                                          # 12.2): flyoff's 3-D approach
@@ -544,6 +649,7 @@ class Game:
                                          # guarded - no room, deck
                                          # slide only
             launchseq.flyoff(ship, world)
+            self._play_music(29, loop=False)
             scramble.landing(world.damage_level(), ship)
             scramble.cleanup()           # the scenes are done with
                                          # the sprite sets
@@ -553,6 +659,7 @@ class Game:
             collect()                    # the debriefing's face asks
                                          # its 18 KB over none of this
         if result == W.R_EJECTED:
+            self._play_music(31)
             # fly() let the flight code go with the flight (docs/12
             # 12.2); ejectseq lands its own 8.5 KB of code and
             # nothing else now - what the scene draws it imports
@@ -571,7 +678,14 @@ class Game:
                 # the pilot's class/radius/scale, the .wcs blits and
                 # the sprite sets. Without them eject is the
                 # sprite-only scene.
-                ejectseq.eject(ship, world, self.T, self.pal, CACHE)
+                def leave_music():
+                    if self.audio is not None:
+                        self.audio.set_leaving()
+                try:
+                    ejectseq.eject(ship, world, self.T, self.pal, CACHE,
+                                   leave_music=leave_music)
+                finally:
+                    self._stop_music()
                 stranded = ejectseq.check_stranded(world)  # :373
                 if stranded:
                     ejectseq.stranded()                    # :374-375
@@ -600,17 +714,22 @@ class Game:
                     del scramble
                     sys.modules.pop('scramble', None)
                 collect()
+                self._stop_music()
         world.cleanup_objectives()
         out.ejected = result == W.R_EJECTED
         campaign.post_mission(st, self.camp, world, out)
         del world
         collect()
+        debrief_music = 33 if out.full_score == 0 or \
+            out.score * 10 > out.full_score * 7 else 34
+        self._play_music(debrief_music)
         if out.ejected:
             ui.page(b'EJECTED', [
                 b'You punched out and were picked up by a rescue '
                 b'shuttle. Your fighter is lost.'], ui.AMBER)
         else:
-            self.talk(b'DEBRIEFING', mis, 1, 'debrief_128_61.COL.bin', out)
+            self.talk(b'DEBRIEFING', mis, 1, 'debrief_128_61.COL.bin', out,
+                      music=debrief_music)
         # gameflow.c:468-469: a wingman who did not come back is buried
         # after the debriefing, before the office visit and the report
         if out.wingman_lost:
@@ -628,6 +747,7 @@ class Game:
             self.ending(out)
 
     def show_plan(self, mis):
+        self._play_music(26)
         fb = display.buffer
         display.fill(0)
         ui.frame_title(b'FLIGHT PLAN')
@@ -639,6 +759,9 @@ class Game:
         ui.wait_key()
 
     def fly(self, mis):
+        # Flight is effects-only for now.  Release the menu sequencer and
+        # both audio modules before claiming the flight's larger buffers.
+        self._stop_music()
         # Nothing a video or a cutscene held is still around by the
         # time a flight starts: talk, introfx, titleseq, ejectseq, the
         # funeral and the death scene each dropped themselves in the
@@ -678,19 +801,24 @@ class Game:
         # turns come by the clock (flight.TURN_MS), not by the frame
         display.setFPS(flight.PICTURES)
         ui.wait_release()
-        result = 0
-        while result == 0:
-            result = fl.frame()
-            display.update()
-            if result == 0 and buttonMENU.justPressed():
-                result = fl.pause()
-                ui.wait_release()
-        w = fl.w
-        pr, tr = fl.rates()
-        print('WC rate pictures/s %d.%d turns/s %d.%d slow %d worst %dms'
-              ' sound %d' % (pr // 10, pr % 10, tr // 10, tr % 10,
-                             fl.slow, fl.worst, 1 if fl.sfx else 0))
-        display.setFPS(20)
+        try:
+            result = 0
+            while result == 0:
+                result = fl.frame()
+                display.update()
+                if result == 0 and buttonMENU.justPressed():
+                    result = fl.pause()
+                    ui.wait_release()
+            w = fl.w
+            pr, tr = fl.rates()
+            print('WC rate pictures/s %d.%d turns/s %d.%d slow %d worst %dms'
+                  ' sound %d' % (pr // 10, pr % 10, tr // 10, tr % 10,
+                                 fl.slow, fl.worst, 1 if fl.sfx else 0))
+        finally:
+            # A frame error must not leave the PC mixer thread or the
+            # effects module alive while the exception unwinds.
+            fl.close()
+            display.setFPS(20)
         if result == W.R_DEAD:
             for i in range(24):
                 G.fill_rows(display.buffer, 0, 128,
@@ -700,8 +828,6 @@ class Game:
             for i in range(10):
                 G.dim_rows(display.buffer, 0, 128)
                 display.update()
-        if self.sfx:
-            audio_stop()
         save_opts(self.opts)
         del fl
         CACHE.reset()               # the flight's cached frames go too
@@ -734,6 +860,9 @@ class Game:
             lines.append(b'Your wingman did not return.')
         ui.page(b'MISSION REPORT', lines)
         if 0 <= out.medal < 5:
+            # AwardCampaignMedal's three ceremony arrangements
+            # (screens.c): medals 0/1, 2/4, then 3 respectively.
+            self._play_music((39, 39, 40, 38, 40)[out.medal])
             ui.page(b'DECORATION', [
                 b'For your conduct on this mission you are awarded the',
                 b'', self.ai.medals[out.medal] + b'.'], ui.YELLOW)
@@ -750,6 +879,9 @@ class Game:
         """The scripted cutscene between series (docs/06 6.1). The
         interpreter and the mid<NN>.wc block are held only while it
         runs, like a conversation."""
+        # Start the scene's music even when its art is absent: the
+        # fallback must not silently disable audio for the transition.
+        self._play_music(34 if variant else 33)
         if not D.exists('mid%02d.wc' % sc):
             return
         import scene
@@ -763,6 +895,7 @@ class Game:
         casket. kind 1 when the player died (gameflow.c:407), kind 0
         when a wingman did not come back (:469). The scene module is
         held only while it runs, like a conversation or a meanwhile."""
+        self._play_music(32, branch=1)
         import funeralseq
         funeralseq.funeral(kind, self.ai, self.st)
         del funeralseq
@@ -771,6 +904,8 @@ class Game:
 
     def ending(self, out):
         st = self.st
+        self._play_music(33 if out.sequence == 0x40 else
+                         34 if out.sequence == 0x41 else 23)
         if out.sequence == 0x40:
             ui.page(b'VICTORY', [
                 b'The Kilrathi are driven out of the Vega sector.', b'',
@@ -804,6 +939,7 @@ def main():
         if not game.main_menu():
             break
         game.carrier()
+    game._stop_music()
     display.fill(0)
     display.update()
     reset()

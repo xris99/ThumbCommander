@@ -1,9 +1,11 @@
 # 9. Sound effects
 
-State today: five sounds (`sfx_laser`, `sfx_missile`, `sfx_hit`,
-`sfx_boom`, `sfx_pop`) that `convert_sounds` synthesises with numpy
-and stores as IMA ADPCM. They are placeholders, not Origin data. The
-engine plays one stream at a time, so a new sound cuts off the last.
+State today: `wcaudio.py` contains the shared FM renderer and the
+36-record effect player. `wcmusic.py` is the separate menu sequencer;
+conversion packs the original MIDI, timbre bank and effect records as
+`mus.wc`, `tim.wc` and `sfx.wc` instead of synthesising the five old
+numpy/IMA placeholder sounds. Out-of-flight scenes can play the menu
+music. Flight background music is intentionally not started yet.
 
 The DOS original has **no sampled sound at all**. Every effect is a
 note (or a short series of notes) played on the same FM chip as the
@@ -67,12 +69,12 @@ column is from the call sites in the game core]
 | 2 | glide | 1 | 1 | ship fly-by; the game sets note 0 and target 127 before each one, so it sweeps the whole range (`servicetrack`) |
 | 3 | | 38 | 60 | engine sputter with a damaged drive (`accelerate`, `your_afterburner`) |
 | 4 | | 3 | 60 | explosion (`explode`; also death and ejection scenes) |
-| 5 | | 6 | 6 | mass driver and turret shot |
+| 5 | | 6 | 6 | mass driver; a turret is converted to a laser before dispatch |
 | 6 | | 7 | 30 | asteroid passing close (`servicetrack`) |
 | 7 | | 8 | 10 | target-lock malfunction; an object effect in `src/spc.c:1328` (1 time in 4) |
 | 8 | | 9 | 60 | laser and neutron gun shot |
-| 9 | | 10 | 6 | bolt absorbed by a shield (`inflict_damage`) |
-| 10 | | 11 | 10 | bolt hits armour |
+| 9 | | 10 | 6 | shield broken by a projectile (`ship.c`, `inflict_damage`) |
+| 10 | | 11 | 10 | projectile absorbed by a shield (`ship.c`, `inflict_damage`) |
 | 11 | held | 12 | 60 | launch tube |
 | 12 | held | 13 | 60 | afterburner |
 | 13 | | 14 | 6 | tumbling debris |
@@ -124,58 +126,74 @@ up. Sound 8 alternates between two tags so rapid laser fire overlaps
 once. With all 8 channels busy, the oldest effect of equal or lower
 priority is stopped; if none qualifies the new effect is dropped.
 
-In wc1-re's port the effects have their own emulated chip, so they
-never compete with the music for the nine voices. On a real AdLib
-card they did. On the ThumbyColor the voice budget is the scarce
-resource (10.4): two or three voices reserved for effects, with the
-rules above deciding who gets them, is the proposal.
+The Thumby port uses eight effect slots and eight FM voices. While
+music is playing, six voices belong to MIDI and two are available to
+effects; flight has no background music, so all eight are available to
+effects. This is a small-budget approximation of the AdLib's shared
+voice pool, not a separate effects chip. The tag/priority rules above
+still decide replacement and stealing.
 
 ## 9.4 What the port plays now, and the mapping
 
-`World.sound(sid)` queues one of five ids; `MainGame` loads the five
-files with `audio_open_id`, and `Flight.frame` plays only the last id
-queued in a frame (`audio_play_id`). Mapping to the
-original numbers for the day the FM player exists:
+`World.sound(number, source=-1, priority=0)` queues a short tuple of
+the original effect number, source object and priority. The queue is
+capped at four events. `Flight.frame` drains every event, rather than
+only the last one; `Flight._play_sound` applies the original distance
+attenuation, source tag, rapid-fire tag alternation and fly-by note
+override before calling `wcaudio.Player.play_effect`.
 
-| Port id | File | Original number(s) |
-|---------|------|--------------------|
-| 0 | sfx_laser | 8 (laser, neutron), 5 (mass driver) |
-| 1 | sfx_missile | 1 |
-| 2 | sfx_hit | 9 (shield), 10 (armour) |
-| 3 | sfx_boom | 4 |
-| 4 | sfx_pop | 28 (collision), 13 (debris) |
+The currently wired event mapping is:
 
-Not triggered at all yet: afterburner (12), fly-by (2), lock tones
-(21, 22, 24), clicks (25), alarms (32), static (23), and everything
-belonging to cutscenes.
+| Flight event | Original record(s) |
+|--------------|--------------------|
+| laser or neutron gun | 8 |
+| mass driver | 5 |
+| missile launch | 1 |
+| ship/non-ship explosion | 4 |
+| new ship collision | 28 |
+| projectile shield break | 9 |
+| projectile absorbed by shield | 10 |
+| approaching visible ship fly-by | 2 |
+| asteroid close pass | 6 |
+| afterburner continuation | 12 |
+| low-shield alarm | 32 |
 
-The device mechanics have one trap worth naming. `audio_stop` runs at
-every flight end (`MainGame.py:711`), and the engine's `stop()` must
-not close the files that `audio_open_id` registered at boot
-(`MainGame.py:181`): the tuples keep the open handles and `play_id`
-seeks back into them for every later replay. Closing a registered
-file ended the second flight of a session with a `ValueError` on its
-first sound - closed file, seek refused. It is device-only, since the
-PC reference never seeks (`audio/pc.py`). The engine releases a file
-on stop only when it is not one of the registered handles (the
-ownership check in `thumby_engine/audio/hardware.py`), so the boot
-table lives for the whole session, as `MainGame` intends.
+The shield rows follow the actual `ship.c` call sites: record 10 is used
+when a blow is absorbed, and record 9 when the shield breaks. They are
+not interchangeable with a generic “armour hit” sound. The afterburner
+uses the reference's frame/deadline comparison, including its strict
+first-frame suppression. The low-shield alarm starts immediately and
+then retriggers every ten turns while the condition remains.
 
-## 9.5 Two ways forward
+Lock tones (21, 22, 24), lock malfunction, menu clicks (25), static
+(23), and cutscene-specific effects are not wired yet. The port does
+not yet have the missile-lock state machine needed to trigger the lock
+tones faithfully; inventing such a state machine would not be a sound
+implementation fix.
 
-**A. FM effects through the music player** (the original way).
-Needs chapter 10's synthesiser. Cost: the 8-byte table above (288
-bytes) and a service routine of about 60 lines. Gain: all 36 original
-effects, mixed with the music, at no extra flash.
+Audio lifetime is phase-owned. `MainGame` closes and drops the menu
+`MusicPlayer` before flight, then pops `wcmusic` and `wcaudio` and runs
+`gc.collect()`. Flight imports only the smaller `wcaudio` core, closes
+its player, and drops it on exit. This is the memory discipline required
+by docs/12; the old sampled-file `audio_open_id`/`audio_stop` ownership
+trap is no longer part of this path.
 
-**B. Pre-rendered samples.** Render each effect once on the PC
-(drive `originfx.cpp` + `ymfm` from a small host program, or use the
-PC reference of chapter 10) to IMA ADPCM. Most effects are under a
-second: about 36 files, roughly 150 KB at 15,625 Hz [guess]. Works
-with the engine as it is, but only one sound at a time and none over
-music unless the audio loop learns to mix.
+## 9.5 Implementation status and remaining work
 
-A is the goal the user stated (an FM interpreter). B is a cheap
-intermediate step that makes the *right* sounds audible before the
-synthesiser exists, and its renderings double as reference
-recordings for testing A.
+The FM interpreter, MIDI/FE menu sequencer, effect records, positional
+volume, tag replacement, chaining, glide/repeat handling and the main
+flight event mappings are implemented. The remaining work is fidelity
+and validation, not a return to sampled placeholders:
+
+- compare the converted `mus.wc`, `tim.wc` and `sfx.wc` with the original
+  `MUSIC.MID`, `WINGLDR.TIM` and effect records; the register-level
+  reference comparison is still open;
+- uninstrumented PC self-play and mission checks pass with the converted
+  real assets; focused pygame mixer tests render non-zero PCM for every
+  mapped out-of-flight track and the flight-effect path (dummy mixer, not
+  a speaker-listening test); hardware PWM output still needs testing;
+- measure the final Thumby memory footprint and exercise module
+  unloading between repeated scenes and flights;
+- add the remaining lock, malfunction, menu and cutscene effects when
+  their corresponding game mechanics exist;
+- finish renderer details such as audible key-scale attenuation.

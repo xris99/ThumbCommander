@@ -334,10 +334,10 @@ class _State:
 
 
 def hangar():
-    """PlayScrambleHangarScene minus the music and the sound (the port
-    has neither yet): walk block, stairs run, walk block again; any
-    button cuts it (the bEscapePressedFlag breaks at cutscene.c:308,
-    364). Returns True when a button was pressed."""
+    """PlayScrambleHangarScene drawing; MainGame owns music track 27.
+    Walk block, stairs run, walk block again; any button cuts it (the
+    bEscapePressedFlag breaks at cutscene.c:308, 364). Returns True when
+    a button was pressed."""
     ss = _set('scr00.wcs')
     if ss is None:
         return False

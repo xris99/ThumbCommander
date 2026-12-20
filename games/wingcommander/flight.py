@@ -13,12 +13,12 @@
 
 from thumby_engine.platform import (display, buttonA, buttonB, buttonU,
                                     buttonD, buttonL, buttonR, buttonLB,
-                                    buttonRB, buttonMENU, rumble,
-                                    audio_play_id)
+                                    buttonRB, buttonMENU, rumble)
 from array import array
 from struct import unpack_from
 from random import randint
 from gc import collect
+import sys
 from time import ticks_ms, ticks_diff, ticks_add
 import ui
 from math import acos
@@ -126,6 +126,17 @@ class Flight:
         self.pal = pal
         self.opts = opts
         self.sfx = sfx
+        self.audio = None
+        self.rapid_fire_tag = 0
+        self.afterburner_sound_deadline = 0
+        self.damage_alarm = False
+        # Build the initializer first: the PC emulation wraps CPython's
+        # array in MicroPythonArray, which does not implement repetition.
+        # This form works with both the wrapper and MicroPython's array.
+        self.previous_dist = array('h', [0] * W.NOBJ)
+        self.passing_ship = -1
+        self.passing_count = 0
+        self.flyby_cooldown = 0
         self.fb = display.buffer
         self.w = W.World(types, tables, mission, state)
         self.brain = ai.Brain(self.w)
@@ -214,6 +225,150 @@ class Flight:
         self.l_b = self.l_up = self.l_dn = self.l_a = False
         self.locked = False
         self.auto_blink = 0
+
+    # --- phase-owned FM effects ------------------------------------------------
+    def _new_audio(self):
+        import wcaudio
+        player = wcaudio.Player(start_output=False, root=D.A)
+        del wcaudio
+        return player
+
+    def _close_audio(self):
+        audio = self.audio
+        self.audio = None
+        try:
+            if audio is not None:
+                audio.close()
+        except Exception:
+            pass
+        del audio
+        # No Flight method keeps a module-global reference to wcaudio.
+        sys.modules.pop('wcaudio', None)
+        collect()
+
+    def _play_sound(self, event):
+        if not self.sfx:
+            return
+        number, source, priority = event
+        if source < -1 or source >= len(self.w.o):
+            return
+        volume = 127
+        if source >= 0:
+            # PlaySfxWaveFileByNumber: the fixed-point vector magnitude is
+            # divided by 500 before the 8-bit shift.  Distances below the
+            # audible threshold do not start an effect at all.
+            ob = self.w.o[source]
+            player = self.w.o[0]
+            magnitude = M.mag(ob.x - player.x, ob.y - player.y,
+                              ob.z - player.z)
+            volume = 127 - ((magnitude // 500) >> 8)
+            if volume < 10:
+                return
+        note = target = None
+        if number == 2:
+            # UpdateFlightSound overrides the fly-by record before every
+            # shot: it rises from note 0 to target 127.
+            note = 0
+            target = 127
+        if number == 8:
+            # SdlPlayDosSoundEffect alternates two tags for every laser or
+            # neutron shot, rather than deriving the tag from the frame.
+            tag = 64 + (self.rapid_fire_tag & 1)
+            self.rapid_fire_tag += 1
+        else:
+            tag = source
+        try:
+            if self.audio is None:
+                self.audio = self._new_audio()
+            if self.audio.effects is None:
+                self._close_audio()
+                return
+            self.audio.set_volume(self.opts.get('volume', 75))
+            if self.audio._output_error is not None:
+                self._close_audio()
+                return
+            if not self.audio._output and not self.audio._start_output():
+                self._close_audio()
+                return
+            if self.audio._output_error is not None:
+                self._close_audio()
+                return
+            self.audio.play_effect(number, tag=tag, priority=priority,
+                                   volume=volume, note=note, target=target)
+        except Exception:
+            self._close_audio()
+
+    def _sound_source_active(self, source):
+        """Whether a queued or playing effect owns this source object."""
+        for event in self.w.sfx:
+            if event[1] == source:
+                return True
+        return self.audio is not None and self.audio.effect_active(source)
+
+    def _service_flight_sounds(self):
+        """Queue the turn-based effects driven by the flight state."""
+        w = self.w
+        p = w.o[0]
+        low_shields = w.damage_level() >= 3 and p.sh[0] + p.sh[1] < 10
+        if low_shields:
+            # update_lights starts immediately, then retriggers every ten
+            # turns while the repeating alarm remains active.
+            if not self.damage_alarm or w.tick % 10 == 0:
+                w.sound(32)
+            self.damage_alarm = True
+        else:
+            self.damage_alarm = False
+        if self.passing_ship >= 0:
+            ob = w.o[self.passing_ship]
+            if ob.cls != W.C_SHIP and ob.cls != W.C_CAPITAL:
+                self.passing_ship = -1
+        for i in range(1, W.NOBJ):
+            ob = w.o[i]
+            if ob.cls == W.C_NULL:
+                self.previous_dist[i] = 0
+                continue
+            dx = ob.x - p.x
+            dy = ob.y - p.y
+            dz = ob.z - p.z
+            distance = M.mag(dx, dy, dz) >> 8
+            if distance > 32767:
+                distance = 32767
+            if ob.cls == W.C_ASTEROID:
+                if distance == 0 and self.previous_dist[i] < 50 and \
+                        not self._sound_source_active(i):
+                    w.sound(6, i)
+            elif ob.cls == W.C_SHIP or ob.cls == W.C_CAPITAL:
+                if distance < 0x55A:
+                    # servicetrack hides objects behind the eye or outside
+                    # its view cone. The port evaluates that geometric test
+                    # here instead of keeping a second screenX table.
+                    vx, vy, vz = M.to_frame(p.m, dx, dy, dz)
+                    visible = vz > 0 and vz * 256 >= distance * 0x94
+                    if visible:
+                        if self.passing_ship == -1:
+                            # Predict twenty turns ahead and look for a
+                            # non-positive approach dot product. Products
+                            # are shifted individually like MultiplyFixed().
+                            fx = ob.x + ((ob.vx * 0x1400) >> 8) - p.x
+                            fy = ob.y + ((ob.vy * 0x1400) >> 8) - p.y
+                            fz = ob.z + ((ob.vz * 0x1400) >> 8) - p.z
+                            dot = ((fx * dx) >> 8) + ((fy * dy) >> 8) + \
+                                  ((fz * dz) >> 8)
+                            if dot < 0xDD:
+                                self.passing_ship = i
+                                self.passing_count = 10
+                                if w.tick > self.flyby_cooldown:
+                                    self.flyby_cooldown = w.tick + 6
+                                    w.sound(2, i)
+                        elif self.passing_ship == i:
+                            self.passing_count -= 1
+                            if self.passing_count <= 0:
+                                self.passing_ship = -1
+            self.previous_dist[i] = distance
+
+    def close(self):
+        """Release the effects core before the flight module is popped."""
+        self._close_audio()
 
     # --- assets ----------------------------------------------------------------
     def load_cockpit(self):
@@ -909,8 +1064,23 @@ class Flight:
         # nothing.
         if options.wanted(options.ABURN):
             if p.fuel > 0:
-                p.special = W.SM_AFTERBURNER
-                p.abtimer = 3
+                # your_afterburner: eight turns initially, then a two-turn
+                # continuation.  While the timer is above two the reference
+                # returns before both fire_afterburner and its sound.
+                if p.special != W.SM_AFTERBURNER or p.abtimer == 0:
+                    time = 8
+                elif p.abtimer > 2:
+                    time = 0
+                else:
+                    time = 2
+                if time:
+                    p.special = W.SM_AFTERBURNER
+                    p.abtimer = time
+                    if w.tick + 6 < self.afterburner_sound_deadline:
+                        self.afterburner_sound_deadline = 0
+                    if w.tick > self.afterburner_sound_deadline:
+                        self.afterburner_sound_deadline = w.tick + 6
+                        w.sound(12)
         elif options.wanted(options.THROTTLE):
             w.celerate(p, 0x100)
         elif options.wanted(options.BRAKE):
@@ -962,12 +1132,14 @@ class Flight:
             self.turned = True
             self.controls()
             w.update()
+            self._service_flight_sounds()
             self.sky.turn(w.o[0])
             if w.tick % 8 == 0:
                 w.check_sphere()
             if w.sfx:
                 if self.sfx:
-                    audio_play_id(w.sfx[-1])
+                    for event in w.sfx:
+                        self._play_sound(event)
                 del w.sfx[:]
             if w.shake == 3 and rumble and self.opts.get('rumble', 1):
                 rumble(40)

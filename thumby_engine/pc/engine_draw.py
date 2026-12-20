@@ -54,6 +54,32 @@ def _ensure_pygame():
     return _pygame_initialized
 
 
+def _shutdown_pygame():
+    """Stop audio threads before pygame closes SDL's mixer."""
+    # The bootstrap imports the PC audio backend.  Use its persistent
+    # registry rather than importing a game audio module here: wcaudio and
+    # wcmusic are deliberately unloaded between phases.
+    audio_pc = sys.modules.get('thumby_engine.audio.pc')
+    try:
+        if audio_pc is not None:
+            audio_pc.shutdown_audio()
+    except Exception:
+        # pygame still needs to shut down if an optional backend is absent.
+        pass
+    pg = pygame
+    if pg is None and audio_pc is not None:
+        pg = audio_pc.pygame
+    if pg is not None:
+        if audio_pc is not None:
+            # The FM output thread uses the same lock for channel access.
+            # shutdown_audio() has already joined it, but this also covers
+            # legacy audio and makes the native teardown ordering explicit.
+            with audio_pc.mixer_lock:
+                pg.quit()
+        else:
+            pg.quit()
+
+
 class BackFrameBuffer:
     """
     Represents the engine's back framebuffer
@@ -98,7 +124,7 @@ class BackFrameBuffer:
         # Handle pygame events (window close, etc.)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
-                pygame.quit()
+                _shutdown_pygame()
                 sys.exit()
 
         # Blit framebuffer to pygame surface
@@ -146,7 +172,7 @@ class BackFrameBuffer:
             # and leave the game stuck in a busy-wait intro join.
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
-                    pygame.quit()
+                    _shutdown_pygame()
                     os._exit(0)
 
             W = self.width

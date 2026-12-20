@@ -31,7 +31,9 @@ games/wingcommander/assets/:
   cksc<N>.wcs        cockpit scramble shapes for player ship N (PCSHIP.V0N)
   ckint/ckbg/ckslide<N>.wcs  cockpit interior, backdrop and eject slide
   pil<NN>.wcs        the pilot's death face and the ejection seat
-  sfx_*.ima          cockpit sound effects (synthesised, not Origin data)
+  mus.wc             indexed original MUSIC.MID songs (one song loaded at a time)
+  tim.wc             original WINGLDR.TIM AdLib timbre bank
+  sfx.wc             original-style AdLib cockpit effect records
 
 Campaign 0 is Wing Commander, 1 and 2 are the Secret Missions (only
 converted when their files are present).
@@ -40,11 +42,10 @@ The original pictures are 320x200 with non-square pixels (a 4:3 screen).
 They are resampled to a square-pixel 128x96 picture area; sprites are
 kept 1.25x finer than that so they stay crisp when the flight view
 zooms in. Every picture and every mission, campaign and conversation
-record comes from the files in GAMEDAT. Two things do not: the ship
-statistics and AI tables in tool/wc1/tables.py, which the game keeps
-inside WC.EXE (they were read out of the wc1-re source), and the five
-sound effects, which are synthesised because the PC original has no
-sampled sound.
+record comes from the files in GAMEDAT. The ship statistics and AI
+tables in tool/wc1/tables.py are the exception: the game keeps them
+inside WC.EXE (they were read out of the wc1-re source). Audio uses the
+original MUSIC.MID and WINGLDR.TIM data, not sampled placeholder sounds.
 
 Usage:
     python3 tool/wc1_convert.py /path/to/WING
@@ -65,6 +66,7 @@ import numpy as np                                      # noqa: E402
 
 from wc1 import (gfx, shape, tables, refscene,
                  mission as wcmission)                             # noqa: E402
+from wc1 import audio as wcaudio                                # noqa: E402
 from wc1.packet import PacketFile, PacketError          # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1428,63 +1430,24 @@ class Converter:
             self.log('  title: TITLE.VGA not installed')
 
     def convert_sounds(self):
-        """sfx_*.ima: the original has no sampled effects on a PC (its
-        sound is AdLib / Roland music data), so the handful of cockpit
-        sounds is synthesised here and encoded for the engine's
-        IMA-ADPCM player (15625 Hz, see tool/wav_to_ima_converter.py)."""
-        import importlib.util
-        spec = importlib.util.spec_from_file_location(
-            'wav_to_ima_converter',
-            os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                         'wav_to_ima_converter.py'))
-        ima = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(ima)
-        rate = 15625
-        rng = np.random.RandomState(1990)
+        """Pack the original AdLib music, timbres and FX sound table.
 
-        def env(n, attack, decay):
-            t = np.arange(n) / rate
-            return np.minimum(1.0, t / max(attack, 1e-4)) * np.exp(-t * decay)
-
-        def sweep(n, f0, f1):
-            f = np.linspace(f0, f1, n)
-            return np.sin(2 * np.pi * np.cumsum(f) / rate)
-
-        def noise(n, smooth):
-            x = rng.uniform(-1, 1, n)
-            k = np.ones(smooth) / smooth
-            return np.convolve(x, k, mode='same') * np.sqrt(smooth)
-
-        n = int(rate * 0.16)
-        laser = (sweep(n, 1900, 420) * 0.7 +
-                 np.sign(sweep(n, 950, 210)) * 0.2) * env(n, 0.002, 14)
-        n = int(rate * 0.7)
-        missile = (noise(n, 6) * 0.8 + sweep(n, 180, 90) * 0.3) * \
-            env(n, 0.03, 3.5)
-        n = int(rate * 0.22)
-        hit = (noise(n, 3) * 0.9 + sweep(n, 240, 60) * 0.5) * \
-            env(n, 0.001, 16)
-        n = int(rate * 1.1)
-        boom = (noise(n, 14) * 1.0 + sweep(n, 110, 35) * 0.6) * \
-            env(n, 0.004, 3.2)
-        n = int(rate * 0.35)
-        pop = (noise(n, 8) * 0.9 + sweep(n, 200, 70) * 0.4) * \
-            env(n, 0.002, 9)
-        for name, wave in (('sfx_laser', laser), ('sfx_missile', missile),
-                           ('sfx_hit', hit), ('sfx_boom', boom),
-                           ('sfx_pop', pop)):
-            pcm = np.clip(wave / max(1e-6, np.abs(wave).max()) * 26000,
-                          -32768, 32767).astype(np.int16)
-            enc = ima.IMAEncoder()
-            data = bytearray()
-            for i in range(0, len(pcm), 2):
-                c1 = enc.encode_sample(int(pcm[i]))
-                c2 = enc.encode_sample(int(pcm[i + 1])) \
-                    if i + 1 < len(pcm) else 0
-                data.append((c1 << 4) | c2)
-            path = self.path(name + '.ima')
-            ima.write_ima_file(path, data, rate, len(pcm), 'high_first')
-            self.total += os.path.getsize(path)
+        There are no sampled effects in the DOS original.  In particular,
+        do not replace these assets with the old synthetic IMA files: the
+        device player interprets the MIDI events and 48-byte AdLib
+        timbres directly.
+        """
+        if self.has('MUSIC.MID') and self.has('WINGLDR.TIM'):
+            music = self.packet('MUSIC.MID')
+            songs = [music.section(i) for i in range(len(music))]
+            self.write('mus.wc', wcaudio.pack_music(songs))
+            bank = self.packet('WINGLDR.TIM').section(1)
+            self.write('tim.wc', wcaudio.pack_timbres(bank))
+            self.log('  audio: %d songs, AdLib timbre bank' % len(songs))
+        else:
+            self.log('  audio: MUSIC.MID/WINGLDR.TIM not installed; '
+                     'audio disabled')
+        self.write('sfx.wc', wcaudio.pack_effects())
 
     def run(self, campaigns=(0, 1, 2)):
         self.log('Converting %s -> %s' % (self.gamedat, self.out))

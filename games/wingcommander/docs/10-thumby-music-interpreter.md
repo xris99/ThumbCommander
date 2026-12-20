@@ -1,8 +1,10 @@
 # 10. A music interpreter for the ThumbyColor
 
-**This chapter is a design proposal. None of it has been built or
-measured.** Facts about the original come from chapters 8 and 9;
-facts about the engine from `thumby_engine/audio/hardware.py`.
+**This chapter contains the original design proposal and an initial
+implementation.** The shared FM renderer, menu sequencer and effect
+player now exist; the two-core design, speed and device memory behavior
+remain unmeasured. Facts about the original come from chapters 8 and 9;
+facts about the engine come from `thumby_engine/audio/hardware.py`.
 Everything about speed and about how MicroPython behaves with two
 cores is marked [guess] and must be measured on a device before the
 design is trusted - 10.9 says how, and that is step one.
@@ -296,8 +298,15 @@ tight; 12.7 has the numbers and the levers.
 ## 10.7 The PC side
 
 The PC emulation plays sound through pygame at 15,625 Hz
-(`thumby_engine/audio/pc.py`). Pure-Python per-sample synthesis is too
-slow there, so split the code:
+(`thumby_engine/audio/pc.py`). The initial implementation runs the same
+pure-Python block renderer and sequencer in the PC emulation, with
+pygame as the output backend; see `wcaudio.py` and `wcmusic.py`. An empty
+pygame queue returns `None`, so the output loop tests
+`if not channel.get_queue()`.
+
+The following module split is an earlier proposal, not the current
+layout. A future exact reference renderer could still use numpy on the
+PC, but the device must not depend on PC-only tools.
 
 | Module | Runs on | Notes |
 |--------|---------|-------|

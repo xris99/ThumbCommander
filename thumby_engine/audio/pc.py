@@ -4,14 +4,63 @@ Uses pygame.mixer for playback - bypasses all GIL/threading issues
 Provides same API as hardware audio.py
 """
 
+import atexit
 import struct
 import array
 import threading
-import os
 
 # Lazy import pygame
 pygame = None
 _pygame_initialized = False
+
+# The game owns its FM player, but this module owns pygame's mixer lifetime.
+# Keep only active players here so a scene can still unload wcaudio/wcmusic.
+_fm_players = set()
+_fm_lock = threading.RLock()
+
+# pygame frees its native channel table in mixer_quit().  Keep FM channel
+# access and pygame.quit() on this lock so a shutdown cannot free that table
+# while the output thread is inspecting or starting a sound.
+mixer_lock = threading.RLock()
+
+
+def register_fm_player(player):
+    """Register an active FM player for ordered mixer shutdown."""
+    with _fm_lock:
+        _fm_players.add(player)
+
+
+def unregister_fm_player(player):
+    """Remove a closed player from the shutdown registry."""
+    with _fm_lock:
+        _fm_players.discard(player)
+
+
+def shutdown_audio():
+    """Stop audio threads before pygame closes the mixer.
+
+    Window-close handlers call this explicitly; the atexit registration at
+    the bottom covers ordinary interpreter shutdown as well.  Never hold
+    _fm_lock while calling player.close(): close() unregisters the player.
+    """
+    with _fm_lock:
+        players = list(_fm_players)
+    for player in players:
+        try:
+            player.close()
+        except Exception:
+            pass
+    # Legacy cutscene audio uses channel 0 and has no output thread, but stop
+    # it too before Mix_CloseAudio.  Halt every remaining channel while the
+    # mixer lock excludes FM output and the display's pygame.quit() call.
+    try:
+        with mixer_lock:
+            if pygame is not None and pygame.mixer.get_init():
+                stop()
+                pygame.mixer.stop()
+    except Exception:
+        # The mixer may already be uninitialized during interpreter teardown.
+        pass
 
 def _ensure_pygame():
     """Ensure pygame and pygame.mixer are imported and initialized"""
@@ -34,13 +83,11 @@ def _ensure_pygame():
                     pygame.mixer.init()
                     print(f"[Audio PC] Initialized pygame.mixer at 15625 Hz")
                 except pygame.error as e:
-                    # If real audio fails, try dummy driver (for headless environments)
+                    # Never turn a real device failure into a running but
+                    # silent game.  Headless tests must explicitly select
+                    # SDL_AUDIODRIVER=dummy before initialization.
                     print(f"[Audio PC] Real audio failed: {e}")
-                    print(f"[Audio PC] Trying dummy audio driver for testing...")
-                    os.environ['SDL_AUDIODRIVER'] = 'dummy'
-                    pygame.mixer.quit()
-                    pygame.mixer.init()
-                    print(f"[Audio PC] Initialized pygame.mixer with dummy driver")
+                    return False
             else:
                 print(f"[Audio PC] pygame.mixer already initialized at {mixer_init[0]} Hz")
             _pygame_initialized = True
@@ -531,6 +578,10 @@ def close_ids():
     audio.file_handles = []
     print(f"[Audio PC] Closed all file handles")
 
+
+# pygame registers its own autoquit handler when imported.  This handler was
+# registered afterwards, so atexit runs it first and stops audio threads.
+atexit.register(shutdown_audio)
 
 # Print initialization message
 print(f"[Audio PC] PC-specific audio module loaded (pygame.mixer backend)")

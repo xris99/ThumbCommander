@@ -127,6 +127,15 @@ baked and three lettered with the intro font (docs/03 3.4); the full
 five stage shots and the unified menu (docs/06 6.2).
 Medals, office, bar, barracks and endings not started.
 
+Status update: the converter, shared FM renderer, menu sequencer and
+effect player now exist. Focused PC tests load every mapped out-of-flight
+track and produce non-zero PCM through pygame's mixer; FM flight effects
+also render non-zero PCM, and the uninstrumented self-play and mission
+checks pass. These are dummy-mixer/PCM checks, not proof of physical
+speaker audibility. Register-level comparison, full interactive audible-flow
+verification and the device measurements below remain open. Flight
+background music remains disabled for now, as requested.
+
 ## 7. Sound: sequencer and driver (chapters 8, 10) - PC
 
 1. Converter: `mus.wc`, `tim.wc`, effect table, percussion tables.
@@ -142,13 +151,15 @@ running your DOS data: it plays these songs through the same driver).
 
 ## 8. Sound on the device (chapter 10) - device
 
-Follow 10.11 from step 5: measurements, the unified audio loop with a
-square-wave back end, then the FM operator, then effects.
+Measure the FM renderer on the device, check the late-sample counter,
+and verify phase-owned module unloading and RAM use. Out-of-flight
+music and the original flight effects are implemented; flight
+background music stays disabled until the owner requests it.
 
-Done when: cruise music plays during a flight at a steady frame rate;
-the late-sample counter stays at zero through a dogfight; a kill
-produces its stinger and the music returns; the original effects
-replace the five placeholders.
+Done when: out-of-flight music and flight effects run at a steady frame
+rate, the late-sample counter stays at zero through a dogfight, and the
+original effects pass the device checks without exceeding the memory
+budget.
 
 ## 9. Gameplay fidelity
 

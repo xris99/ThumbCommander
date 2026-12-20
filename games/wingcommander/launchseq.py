@@ -25,8 +25,8 @@
 # (launch.c:140, 363, 430). Missing files skip the scene.
 #
 # Not ported, documented in docs/06 6.2:
-#  - the music and the sound effects (the port has no audio in
-#    cutscenes yet: sfx 20/18/11/19 and track 0x1c are skipped);
+#  - the launch sound effects (sfx 20/18/11/19) remain unwired.
+#    MainGame owns music track 0x1c (28) for both door and fly-off;
 #  - the animated cockpit instruments of the launch: update_cockpit
 #    (cockpt.c:3151) draws the scanner, readouts and pilot as overlays
 #    on the screen after dump_buffer_to_screen; the device picture is
@@ -477,8 +477,8 @@ def flyoff(ship, world=None):
             st['lx'] += FLYOFF_PATH[frame][0]     # never reached
             st['ly'] += FLYOFF_PATH[frame][1]
         elif frame < 23:              # launch.c:415-420 (sfx 11 at 9
-            st['ly'] += FLYOFF_DY[frame - 9]      # and 19 at 23: no
-        elif frame == 23:             # audio in the port, skipped)
+            st['ly'] += FLYOFF_DY[frame - 9]      # and 19 at 23: effects
+        elif frame == 23:             # skipped; music is MainGame track 28)
             pass
         ax_off['x'] += 1              # launch.c:425
         if frame % 7 == 0:            # launch.c:426-427

@@ -85,6 +85,8 @@ OT_TIGERS_CLAW = 8
 OT_ASTEROID_FIELD = 22
 OT_MINE_FIELD = 23
 OT_LASER = 24
+OT_NEUTRON = 25
+OT_MASS_DRIVER = 26
 OT_TURRET = 27
 OT_DUMBFIRE = 28
 OT_HEATSEEKER = 29
@@ -319,7 +321,7 @@ class World:
         self.landing_ok = False
         self.dest = 0                    # index into mission.objectives
         self.messages = []               # pending (text bytes, colour)
-        self.sfx = []                    # pending sound ids
+        self.sfx = []                    # pending (number, source, priority)
         self.flash = 0                   # player hit flash turns
         self.shake = 0
         self.engage_ok = True
@@ -336,9 +338,15 @@ class World:
         if len(self.messages) < 4:
             self.messages.append((text, colour))
 
-    def sound(self, sid):
+    def sound(self, number, source=-1, priority=0):
+        """Queue an original FM effect, its source object and priority.
+
+        The queue is short-lived and capped just as before.  Keeping the
+        source in the event lets Flight apply the original distance
+        attenuation and use the source object as the replacement tag.
+        """
         if len(self.sfx) < 4:
-            self.sfx.append(sid)
+            self.sfx.append((number, source, priority))
 
     def find_ship(self, mship):
         """find_ship_index"""
@@ -799,7 +807,7 @@ class World:
             else:
                 self.spawn_explosion(ob, OT_EXPLOSION1, ob.scale)
                 self.shock_wave(ob, self.T.f[D.T_EXPLOSION][ob.typ])
-            self.sound(3)
+            self.sound(4, victim)
         else:
             blast = self.T.f[D.T_EXPLOSION][ob.typ]
             etype = OT_EXPLOSION0 if (ob.typ == OT_TURRET or
@@ -811,7 +819,7 @@ class World:
             if etype == OT_EXPLOSION0:
                 ob.scale = 0x380
             self.shock_wave(ob, blast)
-            self.sound(4)
+            self.sound(4, victim)
         return 1
 
     def spawn_explosion(self, src, etype, scale):
@@ -873,15 +881,21 @@ class World:
         if victim == 0:
             self.flash = 4
             self.shake = 3
-            self.sound(2)
+        projectile = attacker >= 0 and self.o[attacker].cls == C_PROJECTILE
         m = ob.m
         ix >>= 8; iy >>= 8; iz >>= 8
         quad = 1 if (ix * m[6] + iy * m[7] + iz * m[8]) > 0 else 0
         damage -= ob.sh[quad]
         if damage <= 0:
             ob.sh[quad] = -damage
+            # These are the reference's actual ship.c call sites: 10 when
+            # the shield absorbs the blow, 9 when the shield is broken.
+            if projectile:
+                self.sound(10, victim)
             return 0
         ob.sh[quad] = 0
+        if projectile:
+            self.sound(9, victim)
         n = M.mag(ix, iy, iz)
         if n > 0:
             side = (ix * m[0] + iy * m[1] + iz * m[2]) // n
@@ -1152,7 +1166,10 @@ class World:
                 ob.counter = self.ai.refire[wtype - OT_LASER]
             else:
                 ob.counter = 12
-            self.sound(0)
+            if wtype == OT_LASER or wtype == OT_NEUTRON:
+                self.sound(8, p.i)
+            elif wtype == OT_MASS_DRIVER:
+                self.sound(5, p.i)
         else:
             # missile: drops clear, lights up after a few turns
             s = 10 << 8
@@ -1172,7 +1189,7 @@ class World:
             ob.weapons.pop(k)
             if ob.i != 0:
                 ob.counter = 12
-            self.sound(1)
+            self.sound(1, p.i)
         return p
 
     def fire_guns(self, ob):
@@ -1294,7 +1311,7 @@ class World:
                             self.spawn_explosion(ob, OT_EXPLOSION1, ob.scale)
                             self.shock_wave(
                                 ob, self.T.f[D.T_EXPLOSION][ob.typ])
-                            self.sound(3)
+                            self.sound(4, ob.i)
                         elif rnd(100) < 50:
                             self.onboard_explosion(ob)
                     if ob.counter == 0:
@@ -1510,6 +1527,8 @@ class World:
                 if ob.lastcol == i:
                     return
                 ob.lastcol = i
+                t.lastcol = ob.i
+                self.sound(28, ob.i)
                 self.bump(ob, t, px, py, pz)
                 return
             ob.lastcol = -1
