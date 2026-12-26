@@ -25,9 +25,9 @@
 #    scene does not own another player. The cutscene effects 0x24
 #    "Atten-SHUN!", 0x1f loading, 0x1e the first volley and 0x1d the
 #    shots remain unwired; the DOS original has no sampled effects.
-#  - the descent's music gate (:1368-1377) is not connected to the
-#    player, so this port retains the original's frame > 160 fallback
-#    (:1364-1366) rather than claiming music-synchronized drawing;
+#  - MainGame supplies music_finished and leave_music callbacks for the
+#    descent's SetMusBreakpt/GetMusicMode gate (:1353-1377).  With no
+#    player the original's frame > 160 fallback (:1370-1374) is used;
 #  - pIntroFont (TITLE.VGA section 1, fetched at :1125): the port has
 #    no font sprites, so "THE END" uses the text font at row 43,
 #    centred, where print_subtitle places one line at y=56 (mono.c:219-222).
@@ -64,10 +64,13 @@ def _rand(n):
 
 
 class _Funeral:
-    def __init__(self, ai, st, player):
+    def __init__(self, ai, st, player, music_finished=None,
+                 leave_music=None):
         self.ai = ai
         self.st = st
         self.player = player
+        self.music_finished = music_finished
+        self.leave_music = leave_music
         self.blue = ui.pal565(0x25)
         self.ok = False
         self.esc = False
@@ -345,27 +348,40 @@ class _Funeral:
                 return
 
     def _descent(self):
-        """cutscene.c:1340-1368: the long walk down, frame by frame.
-        The music gate is not connected, so the frame > 160 fallback at
-        :1360-1364 decides when the loop stops."""
+        """cutscene.c:1350-1378: lower the casket until the song exits.
+
+        SetMusBreakpt(0, 0) asks the player to leave at its next loop.  A
+        loaded player uses GetMusicMode() as the drawing gate; without one,
+        the original's frame > 160 fallback still bounds the scene.
+        """
+        if self.leave_music is not None:
+            self.leave_music()              # cutscene.c:1353
         fb = display.buffer
         t0 = ticks_ms()
         frame = 0
         while True:
-            self._composite()               # :1346
+            self._composite()               # :1356
             display.update()
-            self.casket_x -= 1              # :1347-1350
+            self.casket_x -= 1              # :1357-1360
             if self.casket_x % 2 == 0:
                 self.casket_y -= 1
-            frame += 1                      # :1351
-            self.main_dist += 1             # :1352-1355: the motion here
+            frame += 1                      # :1361
+            self.main_dist += 1             # :1362-1365: the motion here
             self.base_x += 1                # runs on every pass, not
             self.fg_x += 2                  # only left of 160
             self.particle_dist += 1
-            if frame == 110 and self.player:    # :1356-1358: the card,
+            if frame == 110 and self.player:    # :1366-1368: the card,
                 self.show_end = 1               # players only
-            if frame > 160:                 # :1360-1364: music-gate
-                break                       # fallback used by this port
+            if self.music_finished is None:
+                if frame > 160:             # :1370-1374: no-music fallback
+                    break
+            else:
+                finished = self.music_finished()
+                if finished is None:
+                    if frame > 160:
+                        break
+                elif finished:              # :1375-1376: GetMusicMode
+                    break
             while ticks_diff(ticks_ms(), t0) < frame * S.STEP_MS:
                 if S._key():
                     self.esc = True
@@ -373,11 +389,12 @@ class _Funeral:
                 display.update()
 
 
-def funeral(kind, ai, st):
+def funeral(kind, ai, st, music_finished=None, leave_music=None):
     """funeral_sequence: kind 1 when the player died (gameflow.c:407),
     kind 0 when a wingman did not return (:469). Without the sprite
-    sets the scene is skipped, as in every other hard scene."""
-    seq = _Funeral(ai, st, kind == 1)
+    sets the scene is skipped, as in every other hard scene.  The two
+    optional callbacks keep the phase-owned player out of this module."""
+    seq = _Funeral(ai, st, kind == 1, music_finished, leave_music)
     if not seq.ok:
         return False
     esc = seq.run()

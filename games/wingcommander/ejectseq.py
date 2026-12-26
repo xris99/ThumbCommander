@@ -41,8 +41,6 @@
 #  - the seat sounds (sfx 0x21, 0x22, the explosion at chase frame 10
 #    with sfx 4).  MainGame owns music track 0x1f and supplies the
 #  leave_music callback used at the chase boundary;
-#  - the palette fade to black at the end of both scenes: the port
-#    dims with G.dim_rows and clears black, as elsewhere in the port.
 #  - the stranded text uses the ui.text font, not pIntroFont: the
 #    TITLE.VGA intro font is not converted yet (docs/06 6.2 phase 3);
 #    the line rows below are print_subtitle's layout (mono.c:213-217)
@@ -66,7 +64,6 @@
 # yaws.
 
 import world as W
-from time import ticks_ms, ticks_diff
 from math import acos
 from array import array
 from gc import collect
@@ -777,7 +774,6 @@ def _chase(ship, world, T, pal, cache, pss):
     fb = display.buffer
     display.fill(0)                   # free_cockpit (:144): rows 0..15
     # stay black through the scene
-    t0 = ticks_ms()
     esc = False
     frame = 0
     while True:
@@ -865,7 +861,8 @@ def _chase(ship, world, T, pal, cache, pss):
             _draw_obj(fb, pal, cache, eye.m, eye, order[k][2], T, dv,
                       pss, S)
             k -= 1
-        display.update()              # dump_buffer_to_screen (:168)
+        # dump_buffer_to_screen (:168) only updates the picture. The
+        # single-framebuffer port presents it at the slam pair below.
         collect()                     # the garbage one pass wide, the
         # titleseq._pace rule: the sort tuples and the cull lists die
         # here instead of piling up over the 201 passes - the chase
@@ -900,14 +897,15 @@ def _chase(ship, world, T, pal, cache, pss):
             objects.append(expl)      # the frame animation is the
         # flight's own, fx02 blooming then fading over 12 passes
         frame += 1                    # :175
+        # This loop has no explicit PumpWindowMessages in the original;
+        # sample at its flag checkpoint so the PC can deliver a cut
+        # without adding a presentation or moving the slam pair.
+        display.poll()
+        if S._key():
+            esc = True
         if frame > CHASE_FRAMES or esc:   # :176
             break
-        # DIBslam + DIBslamReal (:178-179): hold the frame boundary,
-        # polling for a cut
-        while ticks_diff(ticks_ms(), t0) < frame * S.STEP_MS:
-            display.update()
-            if S._key():
-                esc = True
+        display.cinematic_slam()      # DIBslam/DIBslamReal (:178-179)
     # eject.c:182: a button cut also leaves nFrameSkipCounter stale;
     # every other cutscene loop resets it, the port holds it at 1 only
     # while its own chase loop ran
@@ -926,6 +924,27 @@ def _rot_step(ob):
     if ob.rr:
         M.roll(m, _per_pass(ob.rr))
     M.fix(m)
+
+
+def _screen_cleanup(fb, extra_slam=False):
+    """Fade and clear stScreenView as eject.c:190-194 / :231-233 do.
+
+    The eight in-place RGB565 steps stand in for the indexed palette
+    transitions without allocating another framebuffer. Their presents
+    are unthrottled; only the explicit DIBslamReal pairs use the 62 ms
+    clock. ClearViewport(stScreenView) contributes its own slam, and only
+    ejection_sequence has the additional explicit pair before restoring
+    the game palette.
+    """
+    for _ in range(8):
+        G.dim_rows(fb, 0, FULL_Y1)
+        display.update(True)               # palette step, no 62 ms wait
+    display.cinematic_slam()               # fade's final DIB pair
+    G.fill_rows(fb, 0, FULL_Y1, 0)
+    display.cinematic_slam()               # ClearViewport(stScreenView)
+    if extra_slam:
+        display.cinematic_slam()           # eject.c:192-193 only
+    display.update(True)                   # RestoreGamePalette, no slam
 
 
 def eject(ship, world=None, T=None, pal=None, cache=None, leave_music=None):
@@ -965,7 +984,6 @@ def eject(ship, world=None, T=None, pal=None, cache=None, leave_music=None):
     # stage 1: eject.c:52-80 - y starts at the picture's bottom (199 ->
     # device row 111), speed at 4, the acceleration every pass from
     # frame 2 on (:71-74)
-    t0 = ticks_ms()
     y = 199
     speed = 4
     esc = False
@@ -982,17 +1000,19 @@ def eject(ship, world=None, T=None, pal=None, cache=None, leave_music=None):
         if sec != -1:
             S._draw(fb, seat, sec, 160, y, FULL_Y1)
         S._draw(fb, seat, 5, 160, y + 1, FULL_Y1)       # :67-68
-        display.update()                                # :69
+        # dump_buffer_to_screen (:69) updates the picture only.
         if frame > 1:                                   # :71-74
             y -= speed
             speed = min(speed + 4, 20)
-        while ticks_diff(ticks_ms(), t0) < (frame + 1) * S.STEP_MS:
-            if S._key():
-                esc = True
-            display.update()
-        if esc:                                         # :75-76
+        # The original checks its event flag here, before frame++ and
+        # before the slam pair. Sample at that checkpoint for the PC;
+        # an escaped picture is not presented (eject.c:75-79).
+        display.poll()
+        if S._key():
+            esc = True
             break
         frame += 1                                      # :77
+        display.cinematic_slam()                        # :78-79
 
     # the pilot is created only after a clean stage 1 (eject.c:85's
     # guard wraps the pilot, stage 2 and the chase); it needs the live
@@ -1006,7 +1026,6 @@ def eject(ship, world=None, T=None, pal=None, cache=None, leave_music=None):
         pss = S._set('pil02.wcs')       # PILOTANM.VGA sec 2, eject.c:97-99
     # stage 2 only after a clean stage 1 (eject.c:85)
     if not esc and frame == 10:
-        t0 = ticks_ms()
         y = 40                                          # :122
         frame = 0
         while frame < 10:                               # :125-139
@@ -1020,15 +1039,19 @@ def eject(ship, world=None, T=None, pal=None, cache=None, leave_music=None):
             # original (x is the literal 0 of eject.c:127 and :129)
             S._draw(fb, int_bg, 0, 0, y, FULL_Y1)       # :127-128
             S._draw(fb, slide, 0, 0, y - 1, FULL_Y1)    # :129-130
-            display.update()                            # :131
-            while ticks_diff(ticks_ms(), t0) < (frame + 1) * S.STEP_MS:
-                if S._key():
-                    esc = True
-                display.update()
-            if esc:                                     # :133-134
+            # dump_buffer_to_screen (:131) updates the picture only.
+            # The original checks escape before descent and before its
+            # slam pair; an escaped picture is not presented (:133-138).
+            display.poll()
+            if S._key():
+                esc = True
                 break
             y += speed                                  # :135 (20 by now)
             frame += 1                                  # :137
+            # DIBslam (:136) only requests presentation. The port's
+            # single-framebuffer blit belongs at DIBslamReal (:138), not
+            # at the standalone request above it.
+            display.cinematic_slam()
     # the chase (eject.c:143-181) only after a clean stage 2 (:142's
     # guard); it draws its own pictures and takes its own cut
     if not esc and pss is not None:
@@ -1037,11 +1060,7 @@ def eject(ship, world=None, T=None, pal=None, cache=None, leave_music=None):
             leave_music()
         esc = _chase(ship, world, T, pal, cache, pss)
     ui.wait_release()
-    # eject.c:190-194: fade to black and clear the screen
-    for _ in range(10):
-        G.dim_rows(fb, 0, FULL_Y1)
-        display.update()
-    G.fill_rows(fb, 0, FULL_Y1, 0)
+    _screen_cleanup(fb, extra_slam=True)       # eject.c:190-194
     return esc
 
 
@@ -1082,16 +1101,15 @@ def stranded():
         import scramble as S
     except MemoryError:
         S = None            # the scene draws no sprites - only the
-        # picture's first row and the frame timing are taken from it,
-        # and both fall back to scramble's own numbers below.
+        # picture's first row is taken from it, with scramble's own
+        # number as the fallback below.
     fb = display.buffer
     display.fill(0)
-    t0 = ticks_ms()
     esc = False
     drawn = 0
     pic0 = S.PIC_Y0 if S is not None else 16    # scramble.py:42
-    step = S.STEP_MS if S is not None else 62   # scramble.py:49
-    for frame in range(400):                    # eject.c:210, 226
+    frame = 0
+    while frame < 400:                          # eject.c:210, 226
         if drawn == 0 and frame >= 160:         # :216-218
             ui.text.centre(fb, STRANDED_LINES[0], STRANDED_ROWS[0],
                            ui.pal565(50))
@@ -1106,16 +1124,17 @@ def stranded():
             G.fill_rows(fb, pic0, FULL_Y1, 0)
             ui.text.centre(fb, b'THE END', THE_END_ROW, ui.pal565(56))
             drawn = 2
-        display.update()                        # :219
-        while ticks_diff(ticks_ms(), t0) < (frame + 1) * step:
-            if S is not None and S._key():
-                esc = True
-            display.update()
-        if esc:                                 # :221-222
+        # dump_buffer_to_screen (:219) updates the picture only. The
+        # original checks its event flag before frame++ and before the
+        # slam pair; an escaped picture is not presented (:221-225).
+        display.poll()
+        if S is not None and S._key():
+            esc = True
             break
+        frame += 1                              # :223
+        display.cinematic_slam()                # :224-225
     ui.wait_release()
-    # eject.c:229-233: fade and clear (the screen is black already)
-    G.fill_rows(fb, 0, FULL_Y1, 0)
+    _screen_cleanup(fb)                        # eject.c:229-233
     return esc
 
 

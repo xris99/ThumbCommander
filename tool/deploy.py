@@ -91,6 +91,7 @@ Usage:
 import argparse
 import os
 import shutil
+import struct
 import subprocess
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -160,6 +161,7 @@ GAMES = {
         'device_name': 'WingCommander',
         'platforms': ['thumbycolor'],
         'entry': {'thumbycolor': 'main.py'},
+        'pack_assets': True,
         'modules': {
             'common': [GAME_ENTRY, 'MainGame.py',
                        'world.py', 'ai.py',
@@ -168,7 +170,13 @@ GAMES = {
                        'ui.py', 'wcdata.py', 'wcgfx.py', 'wcmath.py',
                        'sky.py', 'scramble.py', 'launchseq.py',
                        'deathseq.py', 'ejectseq.py', 'funeralseq.py',
-                       'titleseq.py', 'introfx.py'],
+                       'titleseq.py', 'introfx.py',
+                       # sound; wcpc.py is the PC's output only
+                       'wcaudio.py', 'wcmusic.py', 'wcsfx.py',
+                       'wcfm.py', 'wcout.py',
+                       # pixel loops; if wcasm.py ever fails to compile,
+                       # leave it out: wcpix.py does the same, slower
+                       'wcasm.py', 'wcpix.py'],
             'thumbycolor': ['manifest.txt', 'icon.bmp'],
         },
     },
@@ -285,6 +293,35 @@ def check_manifest(platform, game_name):
 
 # --- Staging ----------------------------------------------------------------
 
+def pack_assets(folder):
+    """Replace all files of a folder by one, pack.wc. The game keeps it
+    open: on the device, opening a file by name searches the directory,
+    which is slow with many files. Read by wcdata.py of wingcommander,
+    which describes the format; the name hash must match its _find()."""
+    entries = {}
+    for name in sorted(os.listdir(folder)):
+        h = 0
+        for c in name.encode():
+            h = ((h << 5) - h + c) & 0xFFFFFF
+        if h in entries:
+            raise SystemExit(f'error: {name} and {entries[h][0]} have the '
+                             f'same hash; rename one')
+        with open(os.path.join(folder, name), 'rb') as f:
+            entries[h] = (name, f.read())
+    pos = 8 + 12 * len(entries)
+    head = b'WCPK' + struct.pack('<i', len(entries))
+    body = b''
+    for h in sorted(entries):
+        data = entries[h][1]
+        head += struct.pack('<3i', h, pos + len(body), len(data))
+        body += data
+    for name, _ in entries.values():
+        os.remove(os.path.join(folder, name))
+    with open(os.path.join(folder, 'pack.wc'), 'wb') as f:
+        f.write(head + body)
+    print(f'  packed {len(entries)} assets, {pos + len(body)} bytes')
+
+
 def stage(platform, game_name, stage_base):
     """Copy the manifest into stage_base/<platform>/ using the device
     layout (lib/ + Games/<device name>/). Only this game's folders are
@@ -320,6 +357,8 @@ def stage(platform, game_name, stage_base):
     os.makedirs(asset_dst, exist_ok=True)
     for f in asset_files_for(platform, os.listdir(asset_src)):
         shutil.copy2(os.path.join(asset_src, f), os.path.join(asset_dst, f))
+    if game.get('pack_assets'):
+        pack_assets(asset_dst)
 
     n_engine = len(MANIFESTS[platform])
     n_game = len(game['modules']['common'] + game['modules'][platform])

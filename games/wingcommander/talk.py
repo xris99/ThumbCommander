@@ -473,11 +473,14 @@ class Talk:
 
     def escape_button(self):
         """Any button reads as the original's Esc key (CheckEscaped)."""
-        if buttonA.justPressed():
+        a = buttonA.justPressed()
+        b = buttonB.justPressed()
+        menu = buttonMENU.justPressed()
+        if a:
             return 'A'
-        if buttonB.justPressed():
+        if b:
             return 'B'
-        if buttonMENU.justPressed():
+        if menu:
             return 'M'
         return None
 
@@ -759,14 +762,17 @@ class Talk:
         else:
             while True:
                 display.update()
-                if buttonA.justPressed():
+                a = buttonA.justPressed()
+                b = buttonB.justPressed()
+                menu = buttonMENU.justPressed()
+                if a:
                     if len(lines) > room:
                         # a long line: show the rest on a second page
                         del lines[:room]
                         return self.say(title, speaker, b' '.join(lines),
                                         colour, show_map)
                     return True
-                if buttonB.justPressed() or buttonMENU.justPressed():
+                if b or menu:
                     return False
         # the animation ended but a long line still has text below the
         # fold: show the rest on a static second page (the original shows

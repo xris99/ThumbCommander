@@ -117,13 +117,26 @@ def time_to_next_tick():
     return int(remaining_ms) if remaining_ms > 0 else 0
 
 
-def tick():
+def poll():
+    """Sample input and start a new tick without enforcing the FPS limit.
+
+    Cinematic scenes use this after their own deadline wait. Keeping the
+    input poll separate from presentation prevents a wait loop from
+    presenting the same buffer repeatedly.
+    """
+    global _last_tick_time
+    if update_button_state is not None:
+        update_button_state()
+    _last_tick_time = time.perf_counter()
+
+
+def tick(poll_input=True):
     """
     Execute one engine tick
 
     This function:
     1. Enforces FPS limiting (busy-waits if needed)
-    2. Updates button states (polls input)
+    2. Updates button states (polls input) unless ``poll_input`` is false
     3. Updates timing for next frame
 
     Returns:
@@ -143,7 +156,7 @@ def tick():
                 pass
 
     # Update button states (poll input)
-    if update_button_state is not None:
+    if poll_input and update_button_state is not None:
         update_button_state()
 
     # Update tick time

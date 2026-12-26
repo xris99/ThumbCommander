@@ -144,16 +144,28 @@ else:
 # --- Input helpers ----------------------------------------------------------
 @micropython.native
 def dpadPressed():
-    """True if any d-pad button is currently pressed."""
-    return (buttonU.pressed() or buttonD.pressed() or
-            buttonL.pressed() or buttonR.pressed())
+    """True if any d-pad button is currently pressed.
+
+    Evaluate every button before combining the results: on PC, a short-circuit
+    read would leave another button's latched edge unread for the next poll.
+    """
+    pressed = buttonU.pressed()
+    pressed = buttonD.pressed() or pressed
+    pressed = buttonL.pressed() or pressed
+    pressed = buttonR.pressed() or pressed
+    return pressed
 
 
 @micropython.native
 def inputJustPressed():
-    """True if any button was just pressed."""
-    return (buttonA.justPressed() or buttonB.justPressed() or
-            buttonU.justPressed() or buttonD.justPressed() or
-            buttonL.justPressed() or buttonR.justPressed() or
-            buttonLB.justPressed() or buttonRB.justPressed() or
-            buttonMENU.justPressed())
+    """True if any button was just pressed, without stranding other edges."""
+    pressed = buttonA.justPressed()
+    pressed = buttonB.justPressed() or pressed
+    pressed = buttonU.justPressed() or pressed
+    pressed = buttonD.justPressed() or pressed
+    pressed = buttonL.justPressed() or pressed
+    pressed = buttonR.justPressed() or pressed
+    pressed = buttonLB.justPressed() or pressed
+    pressed = buttonRB.justPressed() or pressed
+    pressed = buttonMENU.justPressed() or pressed
+    return pressed

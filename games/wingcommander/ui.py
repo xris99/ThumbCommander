@@ -34,8 +34,12 @@ def pal565(index):
 def wait_release():
     """Let go of every button before the next screen reads them."""
     n = 0
-    while n < 40 and (buttonA.pressed() or buttonB.pressed() or
-                      buttonMENU.pressed()):
+    while n < 40:
+        a = buttonA.pressed()
+        b = buttonB.pressed()
+        menu = buttonMENU.pressed()
+        if not (a or b or menu):
+            break
         display.update()
         n += 1
 
@@ -51,7 +55,7 @@ def backdrop(name, y):
     """Draw a converted full picture (assets/<name>) with its top row at
     y. Returns its height, 0 if the file is not there."""
     try:
-        f = open('assets/' + name, 'rb')
+        f = D.asset(name)
     except OSError:
         return 0
     head = f.read(8)
@@ -113,15 +117,20 @@ def menu(title, items, sel=0, backdrop_=False, hint=None, pic=None):
             if hint and not backdrop_:
                 small.centre(fb, hint, 121, GREY)
         display.update()
-        if buttonU.justPressed():
+        up = buttonU.justPressed()
+        down = buttonD.justPressed()
+        a = buttonA.justPressed()
+        b = buttonB.justPressed()
+        menu = buttonMENU.justPressed()
+        if up:
             sel = (sel - 1) % n
             dirty = True
-        elif buttonD.justPressed():
+        elif down:
             sel = (sel + 1) % n
             dirty = True
-        elif buttonA.justPressed():
+        elif a:
             return sel
-        elif buttonB.justPressed() or buttonMENU.justPressed():
+        elif b or menu:
             return -1
 
 
@@ -206,17 +215,22 @@ def gfx_menu(items, frames):
             text.draw(fb, b'>', MENU_X - 9,
                       MENU_Y + sel * MENU_STEP + 3, YELLOW)
         display.update()
-        if buttonU.justPressed():
+        up = buttonU.justPressed()
+        down = buttonD.justPressed()
+        a = buttonA.justPressed()
+        b = buttonB.justPressed()
+        menu = buttonMENU.justPressed()
+        if up:
             sel = (sel - 1) % n
             dirty = True
-        elif buttonD.justPressed():
+        elif down:
             sel = (sel + 1) % n
             dirty = True
-        elif buttonA.justPressed():
+        elif a:
             fade_to_black(fb)
             wait_release()
             return sel
-        elif buttonB.justPressed() or buttonMENU.justPressed():
+        elif b or menu:
             fade_to_black(fb)
             wait_release()
             return -1
@@ -247,13 +261,16 @@ def page(title, lines, colour=WHITE, hint=b'A: continue'):
                 y += 9
             small.centre(fb, b'A: more' if more else hint, 121, GREY)
         display.update()
-        if buttonA.justPressed():
+        a = buttonA.justPressed()
+        b = buttonB.justPressed()
+        menu = buttonMENU.justPressed()
+        if a:
             if more:
                 pos += rows
                 dirty = True
             else:
                 return True
-        elif buttonB.justPressed() or buttonMENU.justPressed():
+        elif b or menu:
             return False
 
 
@@ -266,8 +283,10 @@ def wait_key():
     wait_release()
     while True:
         display.update()
-        if buttonA.justPressed() or buttonB.justPressed() or \
-                buttonMENU.justPressed():
+        a = buttonA.justPressed()
+        b = buttonB.justPressed()
+        menu = buttonMENU.justPressed()
+        if a or b or menu:
             return
 
 

@@ -61,7 +61,6 @@
 #    does.
 
 import scramble as S
-from time import ticks_ms, ticks_diff
 from thumby_engine.platform import display
 import ui
 import wcgfx as G
@@ -177,6 +176,7 @@ def door(ship):
     step = 1                          # launch.c:114
     esc = False
     for frame in range(25):           # launch.c:125
+        display.poll()                # PumpWindowMessages (:126)
         # RefreshCockpitStatus (:127) clears the space buffer every
         # pass (main.c:2138-2140) - the doors that have passed by
         # (distance 10 or less, launch.c:60) are deleted by it
@@ -201,14 +201,19 @@ def door(ship):
                 elif sc == 256:       # gr.c:1295 path, no bounds
                     S._draw(fb, ss, 1, 160, 100, FULL_Y1)
             dist[d] = dd - step       # launch.c:131-132
-        display.update()              # dump_buffer_to_screen (:135);
+        # dump_buffer_to_screen (:135) only updates the picture. The
+        # single-framebuffer port presents it at the slam pair below.
         # update_cockpit (:136) paints the cockpit instruments over the
         # dumped buffer - not ported, see the header
+        display.cinematic_slam()      # DIBslam/DIBslamReal (:138-139)
         if S._key():                  # launch.c:140-141
             esc = True
             break
         if frame % 5 == 0:            # launch.c:142-143
             step += 1
+    # LaunchPlayerShip has one final slam pair after the loop, including
+    # on the escape path (launch.c:155-156).
+    display.cinematic_slam()
     ui.wait_release()
     # clear_view_buffer (launch.c:157): the picture goes black; the
     # flight paints the cockpit fresh from here
@@ -373,9 +378,19 @@ def _approach(world, carrier, fighter, fb):
         eye.z += eye.vz
         # asObjDistancesTable[0] += 10 (:278-279) is folded away: the
         # draw order is the fixed carrier-then-fighter of draw_a
-        st['frame'] += 1                # launch.c:285
 
-    return S._steps(100, draw_a, step_a)    # launch.c:288: while frame < 100
+    # Phase A checks escape before both the frame increment and the
+    # slam pair (launch.c:283-287). An escaped picture is therefore not
+    # presented, and its frame number is not advanced.
+    while st['frame'] < 100:            # launch.c:288
+        display.poll()                  # PumpWindowMessages (:221)
+        draw_a()
+        step_a(st['frame'])
+        if S._key():
+            return True
+        st['frame'] += 1                # launch.c:285
+        display.cinematic_slam()        # :286-287
+    return False
 
 
 def flyoff(ship, world=None):
@@ -438,7 +453,19 @@ def flyoff(ship, world=None):
         st['ly'] += 1
         st['ap'] -= 1
 
-    esc = S._steps(35, draw_b, step_b)        # launch.c:368
+    # Phase B checks escape before the slam and increments its frame
+    # afterwards (launch.c:363-368). An escaped picture is not presented.
+    esc = False
+    frame = 0
+    while frame < 35:
+        display.poll()                # PumpWindowMessages (:316)
+        draw_b()
+        step_b(frame)                 # launch.c:353-359
+        if S._key():
+            esc = True
+            break
+        display.cinematic_slam()      # DIBslam/DIBslamReal (:365-366)
+        frame += 1                    # launch.c:367
     if esc:
         ui.wait_release()
         return True                   # launch.c:370 skips phase C
@@ -466,28 +493,28 @@ def flyoff(ship, world=None):
         S._draw(fb, crew, 8, st['bgr'] + 80, st['bdy'] + 134, FULL_Y1)
         S._draw(fb, carrier, 2, st['cx'], st['bdy'], FULL_Y1)
 
-    t0 = ticks_ms()
     frame = 0
     esc = False
     while frame < 50:                 # launch.c:373
+        display.poll()                # PumpWindowMessages (:374)
         draw_c()
-        display.update()              # :407
         frame += 1                    # :409 (before the path work)
         if frame < 9:                 # launch.c:410-414: entry 0 is
             st['lx'] += FLYOFF_PATH[frame][0]     # never reached
             st['ly'] += FLYOFF_PATH[frame][1]
         elif frame < 23:              # launch.c:415-420 (sfx 11 at 9
-            st['ly'] += FLYOFF_DY[frame - 9]      # and 19 at 23: effects
+            st['ly'] += FLYOFF_DY[frame - 9]      # and 19 at 23: effects)
         elif frame == 23:             # skipped; music is MainGame track 28)
             pass
         ax_off['x'] += 1              # launch.c:425
         if frame % 7 == 0:            # launch.c:426-427
             ax_off['y'] -= 1
-        while ticks_diff(ticks_ms(), t0) < frame * S.STEP_MS:
-            if S._key():
-                esc = True
-            display.update()
-        if esc:                       # launch.c:430-431
+        # Unlike phases A and B, phase C checks escape after its slam
+        # pair, so the escaped current picture is presented (launch.c:
+        # 428-431).
+        display.cinematic_slam()
+        if S._key():
+            esc = True
             break
     ui.wait_release()
     return esc

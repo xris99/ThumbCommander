@@ -31,7 +31,7 @@
 # way it did before this chapter.
 
 from struct import unpack_from
-from time import ticks_ms, ticks_diff
+from time import ticks_ms, ticks_diff, ticks_add
 from thumby_engine.platform import (display, buttonA, buttonB, buttonMENU)
 import os
 import ui
@@ -68,15 +68,19 @@ def _cy(v):
 
 def _key():
     """Any button, as WaitForSceneAdvance reads them (disk.c:509-548)."""
-    return (buttonA.justPressed() or buttonB.justPressed() or
-            buttonMENU.justPressed())
+    a = buttonA.justPressed()
+    b = buttonB.justPressed()
+    menu = buttonMENU.justPressed()
+    return a or b or menu
 
 
 def _advance(ms):
-    """scene.py:593-601 (WaitForSceneAdvance, disk.c:509-548)."""
+    """Wait without re-presenting, sampling input at frame boundaries."""
     t0 = ticks_ms()
     while ticks_diff(ticks_ms(), t0) < ms:
-        display.update()
+        remaining = ms - ticks_diff(ticks_ms(), t0)
+        deadline = ticks_add(ticks_ms(), min(remaining, STEP_MS))
+        display.cinematic_wait(deadline)
         if _key():
             break
     ui.wait_release()
@@ -211,20 +215,18 @@ def _draws(fb, ss, frame, x, y, angle, scale, flip, y1=PIC_Y1):
 
 
 def _steps(n, draw, step):
-    """n rendered frames one every STEP_MS. draw presents the picture,
-    step(i) applies the per-pass position deltas (the original applies
-    them on every loop pass and renders on every pass as well, with
-    nFrameSkip = 1). Returns True if a button broke the loop."""
+    """Present n frames on the STEP_MS grid, without duplicate blits.
+    step(i) applies the per-pass position deltas after presentation;
+    the deadline wait samples input once. Returns True on a button."""
     t0 = ticks_ms()
     for i in range(n):
         draw()
-        display.update()
+        display.update(True)
         step(i)
-        while ticks_diff(ticks_ms(), t0) < (i + 1) * STEP_MS:
-            if _key():
-                return True
-            display.update()
-    return _key()
+        display.cinematic_wait(ticks_add(t0, (i + 1) * STEP_MS))
+        if _key():
+            return True
+    return False
 
 
 # --- the actor engine (cutscene.c:378-434) -----------------------------------
@@ -746,7 +748,7 @@ def landing(damage, ship):
     G.fill_rows(fb, 79, 128, 0)
     ui.small.draw(fb, LAND_COMMENTS[damage], _cx(0), _cy(160),
                   ui.pal565(0x25))
-    display.update()
+    display.update(True)
     _advance(300 * 1000 // 60)                 # WaitForSceneAdvance(300)
     G.fill_rows(fb, 79, 128, 0)
     return False

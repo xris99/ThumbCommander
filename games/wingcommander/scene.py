@@ -87,6 +87,15 @@ TXT_Y = 79
 # (device report).
 STEP_MS = 62
 
+def _present():
+    """DIBslam()/DIBslamReal(): present once and re-arm the shared clock.
+
+    The deadline belongs to the persistent display, not to a scene module,
+    so it survives module unloading and is shared with the other cinematics.
+    """
+    display.cinematic_slam()
+
+
 # scratch buffer for one shape frame: the biggest converted pri tile is
 # 128x61, the biggest sec frame 107x61 (docs/06 storage plan)
 VIEW_N = 128 * 62
@@ -518,45 +527,64 @@ def subtitle(fb, line, colour):
 
 def play(S, variant, tbl, objs, ins, ninstrs, per, nanim, animation,
          duration, view):
-    """PlaySceneAnimation(text, shot - 50, duration) minus the subtitle
-    (the caller drew it). Returns 'done', 'ff' (A fast-forwarded) or
-    'skip' (B / MENU). The step clock is time-based (docs/06 runtime):
-    one script step every STEP_MS - the throttle's 62 ms pass, drawn after
-    each step; if a step takes
-    longer, the steps that became due run without presenting and only
-    the last picture shows."""
+    """PlaySceneAnimation(text, shot - 50, duration), with the caller's
+    subtitle already drawn. Returns 'done', 'ff' (A fast-forwarded) or
+    'skip' (B / MENU).
+
+    DIBslamReal() presents first, waits for the previous frame deadline,
+    and only then establishes a fresh now + STEP_MS deadline. Every
+    incomplete step is presented; a step which completes the animation is
+    not presented or throttled. In particular, a slow draw never coalesces
+    several steps into one picture (logic.c:2631-2680, dib.c:615-788)."""
     if animation >= nanim:
         return 'done'                   # nothing was recorded for it
     fb = display.buffer
     a = Animation(objs, ins, ninstrs, per, animation)
     drawer = _Drawer(S, variant, tbl, view, fb)
     ff = False
-    nxt = ticks_ms()
+
+    # The initial DIBslam()/DIBslamReal() pair presents the caller's
+    # subtitle and establishes the first deadline. Animation frame zero is
+    # drawn and presented immediately afterwards; it is not preceded by a
+    # full extra frame hold.
+    _present()
     while a.complete == 0:
-        while ticks_diff(ticks_ms(), nxt) < 0:
-            display.update()
-            if buttonA.justPressed():
-                _skip(a, None)
-                ff = True
-                break
-            if buttonB.justPressed() or buttonMENU.justPressed():
-                return 'skip'
+        a.step(drawer)
         if a.complete != 0:
             break
-        a.step(drawer)
-        display.update()
-        nxt = ticks_add(nxt, STEP_MS)
+
+        _present()
+        display.poll()
+        a_key = buttonA.justPressed()
+        b_key = buttonB.justPressed()
+        menu_key = buttonMENU.justPressed()
+        if a_key:
+            _skip(a, None)
+            ff = True
+            # If the W command stopped the skip early, its zero-delay turn
+            # still has to finish. Do not take an extra step when _skip()
+            # already completed the animation.
+            if a.complete == 0:
+                a.step(drawer)
+            break
+        if b_key or menu_key:
+            return 'skip'
     # after completion: without a W the animation holds for duration / 2
     # (in 1/60 s ticks) or until a key cuts it (logic.c:2683-2690)
     if a.state[0] == -1 and not ff:
         wait_ms = duration * 1000 // 120
         t0 = ticks_ms()
         while ticks_diff(ticks_ms(), t0) < wait_ms:
-            display.update()
-            if buttonA.justPressed():
+            remaining = wait_ms - ticks_diff(ticks_ms(), t0)
+            deadline = ticks_add(ticks_ms(), min(remaining, STEP_MS))
+            display.cinematic_wait(deadline)
+            a_key = buttonA.justPressed()
+            b_key = buttonB.justPressed()
+            menu_key = buttonMENU.justPressed()
+            if a_key:
                 ff = True
                 break
-            if buttonB.justPressed() or buttonMENU.justPressed():
+            if b_key or menu_key:
                 return 'skip'
     if ff:
         ui.wait_release()
@@ -590,16 +618,29 @@ def load_variant(S, v):
 
 def _key():
     """Any button, as WaitForSceneAdvance reads them (disk.c:509-548)."""
-    return (buttonA.justPressed() or buttonB.justPressed() or
-            buttonMENU.justPressed())
+    a = buttonA.justPressed()
+    b = buttonB.justPressed()
+    menu = buttonMENU.justPressed()
+    return a or b or menu
 
 
 def advance(ms):
-    """WaitForSceneAdvance: the duration runs out or any button cuts it,
-    then let go of the buttons before the next screen reads them."""
+    """Present the prepared picture once, then wait without blitting.
+
+    WaitForSceneAdvance polls input until its frame timer expires or a button
+    cuts the wait.  Sampling at frame boundaries keeps short waits responsive
+    without repeatedly presenting the same picture (disk.c:509-548).
+    """
+    # PanToScreen() ends with DIBslam()/DIBslamReal(); its deadline is the
+    # one WaitForSceneAdvance() inherits.
+    _present()
     t0 = ticks_ms()
-    while ticks_diff(ticks_ms(), t0) < ms:
-        display.update()
+    while True:
+        elapsed = ticks_diff(ticks_ms(), t0)
+        if elapsed >= ms:
+            break
+        deadline = ticks_add(t0, min(elapsed + STEP_MS, ms))
+        display.cinematic_wait(deadline)
         if _key():
             break
     ui.wait_release()
@@ -616,6 +657,11 @@ def show(scene, variant, st, ai, out=None, series=None):
     display.fill(0)                        # step 3's clear (pilot.cpp:47)
     ui.backdrop('meanwhile_128_62.COL.bin', PIC_Y0)   # step 2's word
     advance(100 * 1000 // 60)              # WaitForSceneAdvance(100, 0)
+
+    # ClearViewport(&stModalSrcViewport, cBlackColour) is the full source
+    # viewport, followed by the explicit slam before SceneDirector().
+    display.fill(0)
+    _present()
 
     view = bytearray(VIEW_N)
     prev_colour = -2                       # screens.c:1247
@@ -653,11 +699,18 @@ def show(scene, variant, st, ai, out=None, series=None):
                 break                      # screens.c:1461
         G.fill_rows(fb, TXT_Y, 128, 0)     # the director's final clear
 
-    # step 4: fade to black. A fade on an RGB565 buffer is dim_rows over
-    # the picture rows (docs/06 6.3), then the black fill
+    # step 4: fade to black.  RGB565 cannot reproduce the original indexed
+    # palette steps exactly without another full-framebuffer snapshot, so
+    # dim the whole source viewport in place.  Palette steps re-present the
+    # picture without taking the 62 ms DIBslamReal() throttle; only the
+    # explicit slam points below do that.
     for _ in range(8):
-        G.dim_rows(fb, PIC_Y0, PIC_Y1)
-        display.update()
-    G.fill_rows(fb, PIC_Y0, PIC_Y1, 0)
-    display.update()
+        G.dim_rows(fb, 0, 128)
+        display.update(True)
+    _present()                               # FadeViewportPaletteToColour
+
+    display.fill(0)                          # ClearViewport(stModalSrcViewport)
+    _present()
+    display.update(True)                     # RestoreGamePalette vertical blank
+    _present()                               # final explicit slam
     ui.wait_release()

@@ -47,7 +47,7 @@
 #   signed_random, the clamped find_ratio   src/logic.c
 #   Update_3Space, house_keep, Draw_3Space_Frame,
 #   RenderSpaceViewFrame   src/main.c
-#   DrawSpriteDefault / DrawSpriteScaled (through scramble.py's blit)
+#   DrawSpriteDefault / DrawSpriteScaled (through wcgfx.py's blits)
 #   GetShapeFrameExtent   src/cutscene.c
 # The picture font is the converted intro font: ti1.wcs (the glyph
 # frames of packet 9 section 1, title.c:164) and its width table
@@ -102,11 +102,10 @@
 # - Continue Campaign has no path in the DOS title (menuOptions[2] stays
 #   -1 so the C key is dead, title.c:432-434); the port offers it when a
 #   save exists and loads it, which main.c's switch (no case 1) cannot.
-# - The world runs one turn per rendered frame on the throttle's
-#   62 ms pass (docs/04 1.4), the original's nFrameSkip = 1 pace,
-#   drawing after each frame; the 10 Hz tick presents ten of them a
-#   second, a frame due inside a spent tick never reaching the screen
-#   (6.1's flicker fix).
+# - The world runs one turn per rendered frame on the shared 62 ms
+#   cinematic deadline (docs/04 1.4), the original's nFrameSkip = 1 pace.
+#   Each logical frame is presented once; the ordinary FPS limiter does
+#   not repeatedly blit a waiting frame.
 # - Title music (track 23) is started by MainGame before this module;
 #   the title's in-world servicetrack/effects remain outside this scene.
 # - The harness wants a shot of the sphere-entry explosions, so phase D
@@ -123,9 +122,7 @@ import wcdata as D
 import world as W
 import wcmath as M
 import sky
-import scramble as S
 from struct import unpack_from
-from time import ticks_ms, ticks_diff
 from gc import collect, mem_free
 
 # title.c:191, :221, :225, :257, :275, :289 - the phase frame counts
@@ -270,8 +267,7 @@ def _line_len(wd, text, i=0):
 # scramble.py's _draw: that maps the conversation band's rows 16..78,
 # while the title draws over every row. The colour argument selects
 # nothing in the original - the glyphs carry their own palette entries.
-# The DIBslam of :248-249 is the device display.update the phase loop
-# does after the draw.
+# The DIBslam of :248-249 is _present() in the phase loop after the draw.
 
 # Device deviation: on a device every glyph read is a flash read -
 # SpriteSet.read opens, seeks and closes (wcdata.py:151-155), so the
@@ -297,26 +293,26 @@ _ROW0 = bytes(128)
 def _sub_glyph_into(ss1, frame, x, y):
     """One glyph at the original anchor (x, y) = the hot spot, mapped to
     the device title space and copied into the canvas."""
-    e = S._read(ss1, frame)
-    if e is None:
+    if frame >= ss1[4]:
         return
-    w, h, hx, hy = e
+    off, w, h, hx, hy = unpack_from('<IBBbb', ss1, 8 + frame * 8)
+    if off == 0:
+        return
     dx = (x * 4 + 5) // 10                 # round(x * 2 / 5)
     dy = (y * 28 + 25) // 50               # round(y * 14 / 25)
     x0 = dx - hx
     y0 = dy - hy
-    src = S._scratch
     row = 0
     while row < h:
         ry = y0 + row
         if 0 <= ry < 112:
             di = ry * 128
-            si = row * w
+            si = off + row * w
             col = 0
             while col < w:
                 px = x0 + col
                 if 0 <= px < 128:
-                    _TXT[di + px] = src[si + col]
+                    _TXT[di + px] = ss1[si + col]
                 col += 1
         row += 1
 
@@ -1093,29 +1089,26 @@ def _logo(fb, distance, y):
 # so once it fires the later checks keep seeing it, exactly as the
 # original's checks do). _Update3Space, _Draw3Space and _RenderView
 # come from the renderer pass (main.c).
-def _pace(t0, n):
-    """Wait until the n-th rendered frame is due, one frame every
-    S.STEP_MS - the throttle's 62 ms pass, presenting the buffer
-    through the wait. The original ran the title one pass per rendered
-    frame at its throttle of 16 a second (docs/04 1.4, nFrameSkip = 1)
-    - the rate every scene outside flight keeps here, so the title's
-    1595 frames span the original's own 99 seconds. titleseq.title
-    holds the engine tick at 10 Hz for the cinematic (the flicker
-    fix), slower than the step's grid: the wait ends at the tick after
-    its deadline, and a frame that comes due inside a tick already
-    spent never gets its own blit - the last picture drawn is what the
-    screen shows. The title presents ten pictures a second and every
-    still is pushed once per tick, not twice or thrice as at the
-    menu's 20 Hz."""
-    while ticks_diff(ticks_ms(), t0) < n * S.STEP_MS:
-        display.update()
-    # MicroPython has no reference counting: what this frame drew -
-    # its sorted order tuples and its silhouette records - stays on
-    # the heap until a collection sweeps it. One collect per rendered
-    # frame keeps the cinematic's garbage to one frame's worth; left
-    # alone it piled up until the title could no longer allocate its
-    # world, the device crash docs/12 12.1 records.
-    collect()
+def _present():
+    """DIBslam()/DIBslamReal(): present one logical frame and re-arm
+    the persistent display's 62 ms cinematic deadline."""
+    global _begin
+    display.cinematic_slam()
+    if _begin is not None:
+        _begin()                    # the song starts with the picture
+        _begin = None
+
+
+def _gc_pace():
+    """Collect after every few pictures. Each leaves garbage behind, its
+    order tuples and silhouette records; a collection per picture, as it
+    was before, costs a good part of the 62 ms, none at all lets the
+    garbage spread over the whole heap."""
+    try:
+        from gc import threshold
+        threshold(max(4096, mem_free() // 4))
+    except (ImportError, AttributeError):
+        pass                        # the PC emulation has no such call
 
 
 def _mem(tag):
@@ -1154,6 +1147,7 @@ def _cinematic(fb):
     # loose out of the title's last margin
     _SS1, _WD = _load_intro_font()       # forward ref: ti1 font + widths
     _mem('font')                         # the world plus its art spent
+    _gc_pace()
 
     skip = False
 
@@ -1174,9 +1168,8 @@ def _cinematic(fb):
     # the opening text. CheckEscaped sits inside the draw gate (:200);
     # intro_drawbackgroundships runs after the buffer reaches the screen
     # (:196-199) - on the port's single buffer the silhouettes must be
-    # in front of display.update, which is what happens below.
+    # in front of _present(), which is what happens below.
     stage = 'A'
-    t0 = ticks_ms()
     _subtitle_prep(_SS1, _WD, OPENING_TEXT)   # :194; the 0x32 block
                                               # rendered once for the
                                               # whole phase
@@ -1185,11 +1178,10 @@ def _cinematic(fb):
         if _Draw3Space():
             _subtitle(fb)
             _intro_drawbackgroundships(fb)           # colour argument
-            display.update()                         # selects nothing
+            _present()                         # selects nothing
             if _escaped():                           # :200-203
                 skip = True
                 break
-        _pace(t0, i + 1)
     # clear_view_buffer (:206) - the next phase redraws the background
     # over the text, which is what the port's per-frame redraw does.
     if skip:
@@ -1197,9 +1189,8 @@ def _cinematic(fb):
 
     # --- phase B: title.c:211-221, the do/while of 110 rendering
     # frames. CheckEscaped comes before frame++ and before the slams
-    # (:214-217), so an escaped frame never blams.
+    # (:214-217), so an escaped frame is never presented.
     stage = 'B'
-    t0 = ticks_ms()
     n = 0
     while n < PH_FLIGHT:                 # :221, frame < 110
         _Update3Space()
@@ -1208,8 +1199,7 @@ def _cinematic(fb):
             skip = True
             break
         n += 1
-        display.update()                 # :219-220
-        _pace(t0, n)
+        _present()                 # :219-220
     if skip:
         return False                     # :222-223
 
@@ -1218,18 +1208,16 @@ def _cinematic(fb):
     # (:237-240) sit outside the draw gate; the logo returns while
     # distance <= 10. dist lands on 16 after 46 steps and stays there.
     stage = 'C'
-    t0 = ticks_ms()
     for i in range(PH_ZOOM):
         _Update3Space()
         if _Draw3Space():
             _logo(fb, dist, _cvpy() - 6)             # :228-229
-            display.update()                         # :230-232
+            _present()                         # :230-232
         if dist > 16:                                # :235-236
             dist -= 4
         if _escaped():                               # :237-240
             skip = True
             break
-        _pace(t0, i + 1)
     # FreePacketAndClear(&pTitleShape) (:242): the original frees the
     # logo after the zoom; the converted ti0.wcs stays cached here.
     if skip:
@@ -1248,12 +1236,10 @@ def _cinematic(fb):
     # the port holds four drawn turns so the harness can photograph
     # the entry explosions (documented deviation).
     stage = 'D'
-    t0 = ticks_ms()
     for i in range(4):
         _Update3Space()
         _Draw3Space()
-        display.update()
-        _pace(t0, i + 1)
+        _present()
 
     # Owner instruction, a documented deviation from title.c:246-247,
     # which holds the hazard entry's 150 units a turn all the way into
@@ -1271,50 +1257,43 @@ def _cinematic(fb):
     # Each credit: 70 frames with Draw_3Space_Frame and the credit text
     # (:257-271), then 40 frames of RenderSpaceViewFrame (:275-284).
     # The escape check after the 70-frame block exits the credit loop
-    # (:272-273); note the original has NO state check after the 40
-    # rendering frames - an escape there is caught by the next credit's
-    # first drawn frame instead. The text redraw happens every drawn
-    # frame; clear_view_buffer (:265) means each frame's text is drawn
-    # fresh over the redrawn objects.
+    # (:272-273). The 40-frame loop has its own escape check; as in the
+    # original, its state is checked after the credit loop, so an escape
+    # there is caught by the next credit's first drawn frame.
+    # The text is prepared once per credit and blitted over each redrawn
+    # scene; clear_view_buffer (:265) is the port's per-frame redraw.
     stage = 'E'
     for credit in range(CREDITS_N):      # :256
-        t0 = ticks_ms()
         _subtitle_prep(_SS1, _WD, CREDITS[credit])   # :260-261, once
                                                      # per credit
         for i in range(PH_CREDIT):       # :257, frame < 70
             _Update3Space()
             if _Draw3Space():
                 _subtitle(fb)
-                display.update()         # :262-264
+                _present()         # :262-264
             if _escaped():               # :267-270
                 skip = True
                 break
-            _pace(t0, i + 1)
         if skip:
-            return False                 # :272-273
-        t0 = ticks_ms()
-        for j in range(PH_RENDER):       # :275, frame < 40 - no check
-                                         # after this loop in the C
+            break                        # :272-273
+        for j in range(PH_RENDER):       # :275, frame < 40
             _Update3Space()
             _RenderView()
-            display.update()             # :278-279
+            _present()             # :278-279
             if _escaped():               # :280-283
                 skip = True
                 break
-            _pace(t0, j + 1)
     if skip:
-        return False                     # :286-287
+        return False                     # :286-287, :333-334
 
     # title.c:289-298: 150 frames of plain flight to close.
-    t0 = ticks_ms()
     for i in range(PH_CLOSE):
         _Update3Space()
         _RenderView()
-        display.update()                 # :292-293
+        _present()                 # :292-293
         if _escaped():                   # :294-297
             skip = True
             break
-        _pace(t0, i + 1)
     if skip:
         return False
 
@@ -1538,7 +1517,7 @@ def _RenderView():
     panel (:2111-2130) belong to the arcade build, gated on
     nTrainSimActive which is never set here. dump_buffer_to_screen
     (:2108) copies the space buffer to the screen view - on the port's
-    single buffer the phase loop's display.update is the DIBslam of the
+    single buffer the phase loop's _present() is the DIBslam of the
     original loop, and the copy is the no-op. The final ClearViewport
     (:2131) is redundant for the port: _draw_pipeline repaints the whole
     background every frame. Returns whether the frame drew."""
@@ -1556,9 +1535,16 @@ def _escaped():
     the level state the bEscapePressedFlag carries (:22 in mathfp.c),
     set until cleared, so once it fires the later checks keep seeing it
     exactly as the original's do; ui.wait_release before the menu is the
-    flush."""
-    return (buttonA.pressed() or buttonB.pressed() or buttonU.pressed()
-            or buttonD.pressed() or buttonMENU.pressed())
+    flush. Poll here, at CheckEscaped's original position: presentation
+    and its wait have already happened in phases A/C/E, while phase B
+    checks before presenting its frame."""
+    display.poll()
+    a = buttonA.pressed()
+    b = buttonB.pressed()
+    up = buttonU.pressed()
+    down = buttonD.pressed()
+    menu = buttonMENU.pressed()
+    return a or b or up or down or menu
 
 # --- geometry helpers (geom.c / eventmgr.c / logic.c / cockpt.c / ship.c) --
 # Every helper below was transcribed from a fresh read of the original in
@@ -1768,6 +1754,7 @@ _AI = None               # the pilot tables read at start-up, which
                          # the title world rides (docs/12 12.2)
 _LOGO_SET = None         # pTitleShape: packet 9 frame 0 (title.c:185-186)
 _GEO = None              # ti0geo.wc: the logo's geometry words per frame
+_begin = None            # starts the music, see title()
 sk = None                # the star / dust field, made by _init_view
 w = None                 # the title's world, made by _title_world
 e = None                 # the scripted eye, made by _init_view
@@ -2246,8 +2233,10 @@ def _init_view():
 
 def _load_intro_font():
     """pIntroFont = FetchDiskPacketRetrying(9, 1) (title.c:164-165): the
-    picture font and its width table."""
-    return (_ttl_set('ti1.wcs'), _ttl_read('ti1wd.wc'))
+    picture font and its width table. The font is read whole, 2 KB: going
+    through scramble.py's reader took that module and its 12 KB scratch
+    into the title, some 22 KB for nothing else."""
+    return (_ttl_read('ti1.wcs'), _ttl_read('ti1wd.wc'))
 
 
 def _load_logo():
@@ -2279,7 +2268,7 @@ def _intro_drawbackgroundships(fb):
                   cache.h[slot], rec[2:])
 
 
-def title(T, cache, txt, ai=None):
+def title(T, cache, txt, ai=None, begin=None):
     """The title cinematic (title.c:135) for MainGame. Returns True when
     the art is there - whether the movie played to its end or the player
     left it early - and None when the art is missing, so MainGame can
@@ -2287,12 +2276,13 @@ def title(T, cache, txt, ai=None):
     draws follows in MainGame.main_menu (ui.gfx_menu, docs/06 6.2). The
     asset names are the converter's outputs: ti0 the logo, ti0geo its
     bounds, ti1 the font, ti1wd its widths."""
-    global _T, _CACHE, _AI, hold, _TXT
+    global _T, _CACHE, _AI, hold, _TXT, _begin
     if not (D.exists('ti0.wcs') and D.exists('ti0geo.wc') and
             D.exists('ti1.wcs') and D.exists('ti1wd.wc')):
         return None
     _T = T
     _CACHE = cache
+    _begin = begin              # called after the first picture
     # the pilot tables MainGame read at start-up; without one the
     # world builds them again in _title_world (docs/12 12.2)
     _AI = ai
@@ -2307,31 +2297,12 @@ def title(T, cache, txt, ai=None):
         except MemoryError:
             _TXT = False
     hold = True                        # the harness holds the pilot out
-                                       # while the cinematic pumps
-                                       # display.update, which runs an
-                                       # engine tick (color.py:205-209);
-                                       # title() returns it to False when
-                                       # the cinematic ends and MainGame's
-                                       # menu needs the pilot.
-    # The engine tick is the push rate here: every wait loop calls
-    # display.update, and each call spins to the next tick and blits
-    # the buffer again (color.py:204-211). The panel scans that buffer
-    # by DMA while the blit rewrites it, and the race between the two
-    # is the flicker the device reported on the title. The cinematic
-    # asks for a picture every S.STEP_MS = 62 ms; the menu's 20 Hz
-    # tick, 50 ms, is quicker than that grid and would blit the same
-    # still picture two or three times per step, and every re-blit
-    # races the panel's DMA scan. So the tick is held to 10 Hz through
-    # the sequence: every wait ends at the tick after its deadline,
-    # frames due inside a tick already spent are never blitted, only
-    # the last picture drawn reaches the screen, and a still is pushed
-    # exactly once per tick. The period stays a whole number of ms as
-    # flight.py:44-47 requires. Across the 62 ms schedule the title
-    # now spans the original's own 99 seconds - the old 100 ms mapping
-    # had run it at two and a half minutes, 1.6 times slow (device
-    # report). The main menu keeps its 20 Hz (ui.gfx_menu) - its button
-    # loop would read a press up to 100 ms late at 10.
-    display.setFPS(10)
+                                       # while the cinematic runs; title()
+                                       # returns it to False before the menu.
+    # Cinematic presentation uses the display's persistent 62 ms deadline
+    # and bypasses the ordinary FPS limiter. Each logical frame is presented
+    # once; there is no repeated update() while waiting. The menu sets its
+    # own 20 Hz rate when it starts.
     fb = display.buffer
     _cinematic(fb)                       # False when the player skips;
                                          # MainGame's menu follows either
@@ -2339,5 +2310,4 @@ def title(T, cache, txt, ai=None):
     hold = False                         # the harness lets the pilot run
                                          # again: the menu is outside this
                                          # module now, not its own loop
-    display.setFPS(20)
     return True

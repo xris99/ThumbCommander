@@ -1,17 +1,93 @@
 # 10. A music interpreter for the ThumbyColor
 
-**This chapter contains the original design proposal and an initial
-implementation.** The shared FM renderer, menu sequencer and effect
-player now exist; the two-core design, speed and device memory behavior
-remain unmeasured. Facts about the original come from chapters 8 and 9;
-facts about the engine come from `thumby_engine/audio/hardware.py`.
-Everything about speed and about how MicroPython behaves with two
-cores is marked [guess] and must be measured on a device before the
-design is trusted - 10.9 says how, and that is step one.
+**Section 10.0 describes what is built; the rest of the chapter is the
+design proposal it grew from.** Facts about the original come from
+chapters 8 and 9; facts about the engine come from
+`thumby_engine/audio/hardware.py`. What the proposal says about speed
+and about MicroPython on two cores is marked [guess].
 
 The goal as stated by the project owner: understand the in-flight
 music, then write an interpreter "like AdLib" that plays the original
 songs in the background, on the second core if possible.
+
+## 10.0 What is built
+
+| Module | Runs on | Job |
+|--------|---------|-----|
+| `wcaudio.py` | both | the driver: channels, voice choice, pitch, levels, 60 Hz service; writes settings, key on / off and waits into a queue |
+| `wcmusic.py` | both | the sequencer; reads the song from `mus.wc` in 64-byte pieces per track instead of holding it (the title song has 22 KB) |
+| `wcsfx.py` | both | the 36 effects |
+| `wcfm.py` | both | the chip in viper: `work()` reads the queue and makes the samples, 16 at a time |
+| `wcout.py` | device | the output: starts core 1's program, PWM on pin 23, the timer |
+| `wcpc.py` | PC | the output: pygame; never deployed |
+
+**Core 0 runs the driver, core 1 makes the sound.** A 60 Hz timer on
+core 0 calls `wcout._pump`, which writes the next events into a queue of
+256 words, 130 ms ahead (40 ms for effects). Core 1 runs `wcfm.work`: it
+sets the PWM to the next sample every 64 us and in between does one step,
+which reads the queue, adds one voice to the block of 16 samples, or hands
+the block out. If the queue runs empty, because core 0 is busy, the notes
+are held and the song waits.
+
+The first version calculated the samples on core 0 and took 27% of it
+(measured). The second did it on core 1, but that loop called
+MicroPython's own functions for the time and the PWM. Those run from
+flash, through a cache that both cores share, all the time and also when
+nothing played. That is the likely reason, together with the file accesses
+of 6.4, why the flight fell from 24 to 10 pictures a second (device log
+2026-12-26; the clock also went from 300 to 250 MHz). `work` now reads
+the timer and writes the PWM register itself and uses nothing from flash.
+`tool/speed_check.py` measures how much core 1 costs core 0.
+
+Core 1 allocates nothing: a collection on core 0 cannot see references
+that only core 1's registers hold. Its program is started once and never
+ends. MicroPython pauses core 1 for every flash write through the stack
+of the thread that ran there last, and after the end of that thread the
+stack is free memory.
+
+**What else core 1 could do.** Not Python: MicroPython has no lock that
+would let both cores use the heap. Pixel loops would be possible, between
+two samples, but since they are in assembler (`wcasm.py`) they are a small
+part of a picture; the rest is Python.
+
+**Picture and sound together.** Loading takes the Thumby much longer than
+a PC. `MainGame._play_music(..., hold=True)` only prepares a song, and the
+scene calls `audio.begin()` with its first picture.
+
+**Loudness.** The songs are quiet and the speaker plays nothing below
+some 250 Hz. On the device a high pass removes that part, and a limiter
+raises the rest up to eight times, to just below full scale. The PC plays
+the songs without the high pass and without raising them.
+
+What was wrong before, and must stay right:
+
+- every sound module has to be in `tool/deploy.py`; a missing one only
+  showed as silence, because the import error was swallowed. Failures
+  now print a `WC audio:` line;
+- MicroPython's `os` has no `path`;
+- the modulator's output is a phase offset in 1/1024 turns: +-4,084
+  steps, four full turns, at full level. Added to a phase of 28 or 32
+  bits without scaling it does nothing, and the songs become plain sine
+  tones;
+- levels and envelopes are attenuations in dB, not linear factors;
+- a timer must not call a player's own method. MicroPython's queue of
+  pending callbacks keeps its last entries after they have run, and such
+  an entry kept the player, its class and 9 KB of code in memory after
+  every scene. The timer calls a function of `wcout`, which stays anyway.
+
+**Accuracy.** Compared with wc1-re's `originfx.cpp` and ymfm on songs
+19, 23, 25, 27, 32 and 35: the level is within 0.3 dB in the median, the
+bands up to 4 kHz are within 1 dB, song 19 ends at the same time. Above
+4 kHz there are 3 to 5 dB too much, from aliasing at 15,625 Hz.
+Envelopes step every 16 samples; the percussion mode of the chip is not
+emulated (one timbre uses it).
+
+**Cost.** The longest step of `work` is about 35 us at 250 MHz, estimated
+from the measured load of the first version; a block needs at most eleven
+steps in the time of sixteen samples. When a player closes, the device
+prints `WC audio: N s, late M ms, core 1 late K`: how long it played, how
+much time the driver did not keep up with, and how many samples core 1 had
+not ready. `tool/sound_check.py` prints the same without the game.
 
 ## 10.1 What has to exist
 
@@ -298,9 +374,8 @@ tight; 12.7 has the numbers and the levers.
 ## 10.7 The PC side
 
 The PC emulation plays sound through pygame at 15,625 Hz
-(`thumby_engine/audio/pc.py`). The initial implementation runs the same
-pure-Python block renderer and sequencer in the PC emulation, with
-pygame as the output backend; see `wcaudio.py` and `wcmusic.py`. An empty
+(`thumby_engine/audio/pc.py`). The PC runs the same driver, sequencer
+and synthesis as the device, with `wcpc.py` as the output. An empty
 pygame queue returns `None`, so the output loop tests
 `if not channel.get_queue()`.
 

@@ -1,15 +1,21 @@
 # Color (RGB565) display driver for ThumbyColor and the PC emulation.
+import sys
 from array import array
 from gc import collect , mem_free
 from struct import unpack
 from ..platform.constants import get_constants
 from engine_draw import back_fb
 from  engine import time_to_next_tick, tick, fps_limit
+from utime import ticks_ms, ticks_diff, ticks_add, sleep_ms
 import framebuf
 from machine import Timer, Pin
 from ..util.fpmath import fpmul, fpdiv
 
 timer = Timer()
+
+# The device's engine sends its buffer with every tick that is due and then
+# clears it to black. The PC emulation keeps the picture.
+TICK_CLEARS = sys.implementation.name != 'cpython'
 
 PC = get_constants(True)  # Force ThumbyColor constants
 
@@ -48,10 +54,34 @@ class ColorDisplay:
         # The engine is game-agnostic: font and target FPS are supplied by
         # the game (e.g. display.setFont(PC.FONT_FILE, ...) / setFPS(PC.FPS)).
         self.font_bmap = None
+        # DIBslamReal()'s game-wide deadline. The display outlives scene
+        # modules, so all cinematics inherit the same pacing clock.
+        self._frame_deadline = 0
+        # whether the engine's buffer holds a picture not yet sent
+        self._ready = False
+        self._front = None          # see use_engine_buffer()
         if font is not None:
             self.setFont(*font)
         if fps:
             fps_limit(fps)
+
+    def use_engine_buffer(self):
+        """Draw straight into the engine's buffer from now on (device only).
+
+        It frees this display's own 32 KB and saves copying every picture.
+        The engine has two buffers: a tick sends the one that was drawn
+        into, swaps them and clears the new one. poll() then copies the
+        picture just sent back into it, so a game still finds the screen
+        as it left it. `buffer` is the engine's own object, which follows
+        the swap: keep the object, never a memoryview of it."""
+        if not TICK_CLEARS or self._front is not None:
+            return
+        from engine_draw import back_fb_data, front_fb_data
+        data = back_fb_data()
+        data[:] = self.buffer
+        self.buffer = data
+        self.internal_fb = self.engine_fb
+        self._front = front_fb_data()
 
     def fill(self, color):
         """Fill screen with color"""
@@ -202,14 +232,81 @@ class ColorDisplay:
         self._stream_sprite_to_fb(file_handle, x, y, width, height, key)
 
     @micropython.native
-    def update(self):
-        """Update display by blitting internal buffer to engine framebuffer"""
-        while (time_to_next_tick() > 0):
-            pass
-        tick()
+    def update(self, cinematic=False):
+        """Present the internal buffer to the engine framebuffer.
+
+        Cinematic frames bypass the engine FPS limiter; their scene owns
+        the deadline and calls cinematic_wait() after this one blit.
+        """
+        if self._front is not None:
+            # the picture is in the engine's buffer already: send it
+            if not cinematic:
+                while (time_to_next_tick() > 0):
+                    pass
+                self.poll()
+            return
+        if not cinematic:
+            while (time_to_next_tick() > 0):
+                pass
+            if TICK_CLEARS and not self._ready:
+                self.engine_fb.blit(self.internal_fb, 0, 0)
+            tick()
         # Blit our internal buffer to the engine's framebuffer
-        self.engine_fb.blit(self.internal_fb, 0, 0) 
-        
+        self.engine_fb.blit(self.internal_fb, 0, 0)
+        self._ready = True
+
+    def poll(self):
+        """Sample the buttons with an engine tick. A tick that is due also
+        sends the engine's buffer: when no new picture is waiting there,
+        give it the last one again, or the screen would go black."""
+        if self._front is not None:
+            ticked = tick()
+            if ticked:
+                self.buffer[:] = self._front
+            return ticked
+        if TICK_CLEARS and not self._ready and time_to_next_tick() <= 0:
+            self.engine_fb.blit(self.internal_fb, 0, 0)
+        ticked = tick()
+        if ticked:
+            self._ready = False
+        return ticked
+    
+    def wait_until(self, deadline):
+        """Wait without presenting or sampling input."""
+        while True:
+            remaining = ticks_diff(deadline, ticks_ms())
+            if remaining <= 0:
+                break
+            if remaining > 1:
+                sleep_ms(remaining - 1)
+
+    def cinematic_wait(self, deadline):
+        """Wait for an absolute ticks_ms() deadline without another blit."""
+        self.wait_until(deadline)
+        self.poll()
+
+    def cinematic_frame(self, deadline):
+        """Present once, then wait until deadline and sample input once."""
+        self.update(True)
+        self.cinematic_wait(deadline)
+
+    @micropython.native
+    def cinematic_slam(self):
+        """DIBslam()/DIBslamReal(): present, wait, then re-arm the clock."""
+        self.update(True)
+        self.wait_until(self._frame_deadline)
+        now = ticks_ms()
+        if self._front is not None:
+            # send it now, not with the next poll()
+            while (time_to_next_tick() > 0):
+                pass
+            self.poll()
+            # One slow picture must not delay all that follow: keep the
+            # clock, unless a pause lies behind.
+            if 0 <= ticks_diff(now, self._frame_deadline) < 250:
+                now = self._frame_deadline
+        self._frame_deadline = ticks_add(now, 62)
+
     def blit_framebuffer(self, fb, x, y, key=-1, palette=None):
         """Public blit of an arbitrary framebuffer (used by the cutscene
         player). palette: optional 256-color RGB565 palette to map an

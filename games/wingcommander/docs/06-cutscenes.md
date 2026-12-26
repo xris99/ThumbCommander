@@ -265,11 +265,11 @@ rectangles at screen scale without compression.)
   blits the buffer again (`color.py:204-211`). The panel scans that
   buffer by DMA while the blit rewrites it, and racing those re-blits
   of a still picture shows as flicker - the device report on the
-  title. The two cinematics set the tick to their picture's own rate
-  while they run (`titleseq.title`: 10 Hz for the picture; `Game.intro`:
-  10 Hz against the intro's 140 ms pace, `introfx.py:62`), and hand
-  the menu back the 20 Hz it polls its buttons at. Flight keeps its
-  25 (`flight.PICTURES`, docs/04 4.4.1);
+  title. Both cinematics use a 10 Hz tick for the flicker fix while they
+  run (`titleseq.title` and `Game.intro`); `introfx` separately paces
+  pictures with the shared 62 ms schedule and the Origin music markers.
+  The menu and scenes return to their 20 Hz button-poll rate afterwards.
+  Flight keeps its 25 (`flight.PICTURES`, docs/04 4.4.1);
 - subtitles through the existing font code, below the picture;
 - `A` fast-forwards as in the original: `_skip` runs the scripts
   without drawing, or zeroes the `W` countdown; `B` or `MENU` leaves
@@ -611,11 +611,12 @@ that step, so a frame due inside a tick already spent leaves its
 picture never blitted and only the last one drawn reaches the
 screen: ten pictures a second across the 62 ms schedule. Before the
 step fix this cinematic had run two and a half minutes, 1.6 times
-slow (device report). The FX opening with the flyby and logo spans
-the Origin FX music's 25 s (docs/08 cue 19; the original measured at
-about 24): its ~177 pictures at `FX_MS` = 140 ms, a constant of the
-intro's own that the step fix does not touch; the menu comes up
-about two minutes after the program boots. The logo draws its
+slow (device report). The FX opening with the flyby and logo is
+synchronized to the Origin FX music (docs/08 cue 19): its type-3 markers
+gate the orchestra, conductor and logo phases, launch the individual
+fireworks and start their retirement. Pictures use the shared 62 ms
+schedule rather than a fixed duration per picture; without a music player
+the original unsynchronized fallback runs. The logo draws its
 three `ti0.wcs` tiles with the original's
 scale (`0x1000 / distance`, `:85`) and the `ti0geo.wc` sidecar's
 original-pixel anchors, keeping the one-pixel left-seam overlap of
@@ -745,3 +746,31 @@ main-menu track 23 through this menu (8.6).
   counts as they are and run the steps by the clock, the throttle's
   62 ms outside flight - the turn's 100 ms played the scenes 1.6
   times slow (device report).
+
+## 6.4 Pictures and files on the device
+
+**Buffers.** The engine has two buffers. A tick that is due sends the one
+that was drawn into, swaps them and clears the new one to black. The
+display used to draw into 32 KB of its own and copy them over, and a tick
+without a new copy sent black: 133 of the 406 pictures of the intro, in a
+simulation of that engine. `display.use_engine_buffer()`
+(`thumby_engine/display/color.py`, called by `MainGame`) draws straight
+into the engine's buffer, and `poll()` copies the picture just sent back
+into the new one. The screen can no longer go black by itself, a picture
+is shown one frame earlier, and 32 KB are free.
+
+**Clock.** `cinematic_slam()` keeps the 62 ms clock on the device: after a
+picture that came late, the next ones follow sooner until the scene is on
+time again. Before, every delay stayed and the scene fell behind its music.
+
+**Files.** Opening a file by name searches the whole assets directory. The
+launch scenes read 7 to 18 frames per picture and opened a file for each,
+the flight one for each new view of a ship. `tool/deploy.py` now packs all
+assets into `pack.wc`, which stays open; `wcdata.asset()` finds an asset in
+it. On the PC the assets remain single files. The intro also holds its
+sets in memory (`SpriteSet.hold`, 73 KB).
+
+**Pixels.** The loops of `wcgfx.py` are in assembler (`wcasm.py`), about 9
+cycles a pixel for the cockpit instead of some 90. `wcpix.py` holds the
+same loops for the PC. `tool/wc1_asm.py` compares the two without a device;
+run it after every change to either.

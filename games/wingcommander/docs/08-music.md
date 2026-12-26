@@ -3,7 +3,8 @@
 This chapter specifies the song format, the instrument format, how the
 original AdLib driver turns both into register writes, and the rules by
 which the game picks and changes music. The port now implements the
-FM renderer and menu/scene sequencer in `wcaudio.py` and `wcmusic.py`;
+AdLib driver (`wcaudio.py`), the menu/scene sequencer (`wcmusic.py`)
+and the FM synthesis (`wcfm.py`), see 10.0;
 `MainGame` owns their lifetime and starts the out-of-flight cues. Flight
 background music remains intentionally disabled. Chapter 10 retains the
 device design and the measurements still required.
@@ -328,7 +329,7 @@ becomes 1; the flight code reads that flag.
 | 16 | 32 | loop, exits | cruising: defend, rendezvous |
 | 17 | 30 | loop, exits | cruising: strike |
 | 18 | 31 | loop, exits | cruising: escort |
-| 19 | 25 | once | Origin FX logo (DOS only; `src/sdl/dos_intro.c`) |
+| 19 | 25 | once | Origin FX logo (DOS only; `src/port/game/dos_intro.c`) |
 | 20 | 40 | loop | training simulator |
 | 21 | 2 | once | simulator: next wave |
 | 22 | 2 | once | simulator: game over |

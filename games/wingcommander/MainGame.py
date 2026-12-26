@@ -22,7 +22,7 @@
 # LICENSE.txt in this directory).
 
 from thumby_engine.platform import (display, IS_THUMBY_COLOR, buttonA,
-                                    buttonB, buttonMENU, audio_set_volume)
+                                    buttonB, buttonMENU)
 from thumbyHardware import reset
 from gc import collect, mem_free
 import json
@@ -30,7 +30,41 @@ import sys
 
 if IS_THUMBY_COLOR:
     from engine import freq
-    freq(300_000_000)
+    freq(250_000_000)
+
+# A Thumby, not the PC emulation of one
+DEVICE = IS_THUMBY_COLOR and sys.implementation.name != 'cpython'
+
+
+def release_engine_audio():
+    """Unload the engine's sample player and its cutscene player. This
+    game uses neither - its sound is wcaudio.py - and their code and
+    buffers take some 11 KB, which the music needs. Both are gone once
+    nothing refers to them: the platform's names, the packages'
+    attributes and sys.modules."""
+    platform = sys.modules['thumby_engine.platform']
+    for name in ('load', 'play', 'stop', 'set_volume', 'set_loop',
+                 'get_position', 'set_end_callback', 'clear_end_callback',
+                 'open_id', 'play_id', 'close_ids', 'audio_load',
+                 'audio_play', 'audio_stop', 'audio_set_loop',
+                 'audio_get_position', 'audio_set_end_callback',
+                 'audio_clear_end_callback', 'audio_open_id',
+                 'audio_play_id', 'audio_close_ids', 'init_cutscene_utils',
+                 'play_cutscene_animation', '_play_cutscene',
+                 'create_cancel_callback', '_create_cancel'):
+        if hasattr(platform, name):
+            setattr(platform, name, None)
+    # options.py imports this one
+    platform.audio_set_volume = lambda value: None
+    for package, part in (('audio', 'hardware'), ('cutscene', 'color')):
+        name = 'thumby_engine.' + package
+        for owner, attr in ((name, part), ('thumby_engine', package)):
+            module = sys.modules.get(owner)
+            if module is not None and hasattr(module, attr):
+                delattr(module, attr)
+        sys.modules.pop(name + '.' + part, None)
+        sys.modules.pop(name, None)
+
 
 import wcdata as D
 
@@ -60,6 +94,9 @@ def mem(tag):
 #      phase held has been popped and collected, and given back whole
 #      when the phase ends. Nothing is ever borrowed from a standing
 #      reservation, so each phase begins with the room entire.
+if DEVICE:
+    release_engine_audio()
+display.use_engine_buffer()     # gives back 32 KB; before any drawing
 mem('start')
 CACHE = D.FrameCache()
 mem('buffers')
@@ -78,6 +115,12 @@ import wcgfx as G
 mem('code')
 
 OPT_FILE = 'wc_settings.json'
+# Free heap the title movie needs before it starts: its module, canvas,
+# world and font take some 107,000 bytes (docs/12: 'pop' minus 'font').
+TITLE_ROOM = 122000
+# and what has to be free before any other song starts: the music itself
+# takes some 15 KB, the largest scenes 60 KB
+SCENE_ROOM = 75000
 SHIP_NAMES = (b'Hornet', b'Rapier', b'Scimitar', b'Raptor')
 CAMPAIGNS = (b'Wing Commander', b'Secret Missions', b'Secret Missions 2')
 CAMPAIGN_FRAMES = (0, 2, 3)    # ti4.wcs button of each campaign: the set
@@ -100,7 +143,7 @@ def assets_stale():
     data written by an older tool/wc1_convert.py."""
     for i in range(32):
         try:
-            f = open(D.A + 'sh%02d.wcs' % i, 'rb')
+            f = D.asset('sh%02d.wcs' % i)
         except OSError:
             continue
         head = f.read(8)
@@ -142,7 +185,9 @@ def no_data():
             display.drawText(ln, 0, y, 0xFFFF)
             y += 10
         display.update()
-        if buttonA.justPressed() or buttonMENU.justPressed():
+        a = buttonA.justPressed()
+        menu = buttonMENU.justPressed()
+        if a or menu:
             reset()
             return
 
@@ -174,20 +219,26 @@ class Game:
         # sfx.wc only while a menu or flight actually needs them.
         self.sfx = bool(IS_THUMBY_COLOR and D.exists('tim.wc') and
                         D.exists('sfx.wc'))
+        for name in ('tim.wc', 'mus.wc', 'sfx.wc'):
+            if not D.exists(name):
+                print('WC audio: missing', D.A + name)
         self.audio = None
         self.audio_track = -1
         self.audio_branch = -1
         self.music_request = (-1, True, 0)
-        if IS_THUMBY_COLOR:
-            # Keep the engine's volume in sync for any legacy cutscene
-            # audio; the new FM player is set by set_audio_volume too.
-            audio_set_volume(self.opts.get('volume', 75))
+        if DEVICE and self.sfx and self.opts.get('sound', 1):
+            # Core 1's loop and its stack stay for good: claim them now,
+            # while the heap is in one piece.
+            try:
+                import wcout
+                wcout.start()
+            except Exception as exc:
+                print('WC audio: core 1:', repr(exc))
         self.st = None
         self.camp = None
-        # The push rate for the menus, the notices and the scenes
-        # outside flight; the opening cinematic and the intro run the
-        # tick at the picture's own rate (titleseq.title, Game.intro)
-        # and flight runs it at flight.PICTURES. docs/06 6.1.
+        # Ordinary menus, notices and scenes use this push rate. Video
+        # presentations use the display's shared 62 ms cinematic clock;
+        # flight sets its own rate. docs/06 6.1.
         display.setFPS(20)
         mem('ready')
 
@@ -196,8 +247,7 @@ class Game:
         # Keep the import local: once the player exists, no module global is
         # needed by the scene, and _unload_audio_modules can really pop it.
         import wcmusic
-        player = wcmusic.MusicPlayer(music=True, start_output=False,
-                                     root=D.A)
+        player = wcmusic.MusicPlayer(music=True, start_output=False)
         del wcmusic
         return player
 
@@ -215,12 +265,15 @@ class Game:
         del audio
         # A live Player keeps its class and module globals alive.  Drop the
         # instance first, then pop both modules and collect their code.
+        # wcfm and wcout stay: core 1 uses wcout as long as the game runs.
         sys.modules.pop('wcmusic', None)
         sys.modules.pop('wcaudio', None)
         collect()
 
-    def _play_music(self, number, loop=True, branch=0):
-        """Start a scene song, or keep the current one if it is unchanged."""
+    def _play_music(self, number, loop=True, branch=0, hold=False):
+        """Start a scene song, or keep the current one if it is unchanged.
+        hold=True only prepares it: the scene calls audio.begin() with its
+        first picture, so that loading does not put it behind the music."""
         self.music_request = (number, loop, branch)
         if not self.opts.get('sound', 1):
             self._stop_music(clear=False)
@@ -230,9 +283,17 @@ class Game:
         if self.audio is not None and self.audio_track == number and \
                 self.audio_branch == branch and self.audio.music_playing:
             if self.audio._output and self.audio._output_error is None:
+                if not hold:
+                    self.audio.begin()
                 return True
             # The sequencer may still be alive, but a dead mixer is not a
             # successfully playing scene.  Restart the output below.
+        if DEVICE and self.audio is None:
+            collect()
+            if mem_free() < SCENE_ROOM:
+                print('WC audio: no song %d, only %d bytes free' % (
+                    number, mem_free()))
+                return False
         try:
             if self.audio is None:
                 self.audio = self._new_music_player()
@@ -245,7 +306,8 @@ class Game:
             if not self.audio.play_music(number, loop):
                 self._unload_audio_modules()
                 return False
-            if not self.audio._output and not self.audio._start_output():
+            if not self.audio._output and \
+                    not self.audio._start_output(hold):
                 self._unload_audio_modules()
                 return False
             if self.audio._output_error is not None:
@@ -254,7 +316,9 @@ class Game:
             self.audio_track = number
             self.audio_branch = branch
             return True
-        except Exception:
+        except Exception as exc:
+            # The game goes on without music, but says why.
+            print('WC audio: song %d:' % number, repr(exc))
             self._unload_audio_modules()
             return False
 
@@ -266,8 +330,6 @@ class Game:
     def set_audio_volume(self, value):
         if self.audio is not None:
             self.audio.set_volume(value)
-        if IS_THUMBY_COLOR:
-            audio_set_volume(value)
 
     def set_audio_sound(self, enabled):
         self.opts['sound'] = 1 if enabled else 0
@@ -304,16 +366,11 @@ class Game:
         funeral. scramble, its drawing engine, stays loaded
         afterwards; its frame scratch is claimed with the module and
         goes back to the heap when the title's pop list lets go."""
-        # The same flicker fix the title's cinematic carries (see
-        # titleseq.title): the intro paints one picture every FX_MS
-        # (introfx.py:62), so its tick runs at 10 a second while it
-        # plays - a still picture pushed once per wait instead of
-        # twice - and the menu and the scenes have their 20 back after.
-        display.setFPS(10)
-        self._play_music(19, loop=False)
+        # introfx owns the 62 ms picture schedule and its music-marker
+        # waits; the ordinary menu rate stays untouched.
+        self._play_music(19, loop=False, hold=True)
         import introfx
-        introfx.play()
-        display.setFPS(20)
+        introfx.play(self.audio)
         del introfx
         sys.modules.pop('introfx', None)
         self._stop_music()
@@ -335,14 +392,38 @@ class Game:
         if 'flight' in sys.modules:
             sys.modules.pop('flight', None)
             sys.modules.pop('ai', None)
+        self._drop_scenes()
+        mem('pop')
+        self._play_music(23, hold=True)
+        if DEVICE and self.audio is not None:
+            # The title movie comes first: it ends in a MemoryError if it
+            # finds less than this, so rather show it without music.
+            mem('music')
+            if mem_free() < TITLE_ROOM:
+                print('WC audio: no music in the title, it needs', TITLE_ROOM)
+                self._stop_music(clear=False)
+        try:
+            r = self._title_movie()
+        except MemoryError as exc:
+            if self.audio is None:
+                raise
+            print('WC audio: title again without music:', repr(exc))
+            self._stop_music(clear=False)
+            sys.modules.pop('titleseq', None)
+            self._drop_scenes()
+            r = self._title_movie()
+        if r is None:                # the art is missing: the picture
+            self.static_title()      # plays the part of the cinematic
+
+    def _drop_scenes(self):
         for m in ('world', 'wcmath', 'sky', 'scramble', 'launchseq',
                   'ejectseq', 'introfx', 'funeralseq', 'deathseq',
                   'scene'):
             sys.modules.pop(m, None)
         CACHE.reset()
         collect()
-        mem('pop')
-        self._play_music(23)
+
+    def _title_movie(self):
         # The title's canvas, 14 KB in one block, is the title's own:
         # claimed now while the heap is fresh and given back whole when
         # the title ends. If the ask fails, titleseq runs its
@@ -353,15 +434,14 @@ class Game:
             TXT = None
         import titleseq
         mem('title')
-        r = titleseq.title(self.T, CACHE, TXT, self.ai)
+        r = titleseq.title(self.T, CACHE, TXT, self.ai,
+                           self.audio.begin if self.audio else None)
         CACHE.reset()                # the title's frames are done with
         del TXT                      # the canvas goes back to the heap
         del titleseq
         sys.modules.pop('titleseq', None)
         collect()
-        if r is None:                # the art is missing: the picture
-            self.static_title()      # plays the part of the cinematic
-
+        return r
 
     def main_menu(self):
         """The game's one menu - at every start of the run and on every
@@ -759,8 +839,8 @@ class Game:
         ui.wait_key()
 
     def fly(self, mis):
-        # Flight is effects-only for now.  Release the menu sequencer and
-        # both audio modules before claiming the flight's larger buffers.
+        # Flight is effects-only for now. Release the menu sequencer and
+        # the driver before claiming the flight's larger buffers.
         self._stop_music()
         # Nothing a video or a cutscene held is still around by the
         # time a flight starts: talk, introfx, titleseq, ejectseq, the
@@ -779,6 +859,13 @@ class Game:
         sys.modules.pop('launchseq', None)
         sys.modules.pop('scramble', None)
         collect()
+        # The cockpit's 12 KB first, while there is a hole that wide:
+        # claimed after the flight's code they did not fit, and the
+        # flight began without its cockpit (device log 2026-12-26).
+        try:
+            cockpit = bytearray(D.CK_SIZE)
+        except MemoryError:
+            cockpit = None
         mem('launch')
         # The title let the flight code go for the flight-free
         # stretch (docs/12 12.2); it comes back here, where the
@@ -788,14 +875,15 @@ class Game:
         # now is free - the module is resident, and the end-of-flight
         # screens below read the R_* constants off it.
         import world as W
-        # The cockpit's 12 KB are the flight's own buffer: passed in
-        # nothing, the flight claims it at start and gives it back
-        # whole when the flight ends.
+        # The cockpit's buffer is the flight's own: it goes back whole
+        # when the flight ends.
         fl = flight.Flight(self.T, self.ai, (ui.small, ui.text), self.pal,
                            self.st, mis, self.opts,
                            self.sfx and self.opts.get('sound', 1),
-                           CACHE)
+                           CACHE, cockpit)
+        del cockpit                 # the flight holds it now
         mem('flight')
+        fl.open_audio()
         gc_pace()
         # pictures as fast as the device manages, up to flight.PICTURES (25) a second; game
         # turns come by the clock (flight.TURN_MS), not by the frame
@@ -896,11 +984,29 @@ class Game:
         when a wingman did not come back (:469). The scene module is
         held only while it runs, like a conversation or a meanwhile."""
         self._play_music(32, branch=1)
+
+        def music_finished():
+            audio = self.audio
+            return None if audio is None else audio.music_finished()
+
+        def leave_music():
+            audio = self.audio
+            if audio is not None:
+                audio.set_leaving()
+
         import funeralseq
-        funeralseq.funeral(kind, self.ai, self.st)
-        del funeralseq
-        sys.modules.pop('funeralseq', None)
-        collect()
+        try:
+            funeralseq.funeral(kind, self.ai, self.st,
+                               music_finished=music_finished,
+                               leave_music=leave_music)
+        finally:
+            # cutscene.c:1402 stops the funeral song after the scene.
+            # Close the dynamic callbacks' player before unloading the
+            # scene and its audio modules together.
+            self._stop_music()
+            del funeralseq
+            sys.modules.pop('funeralseq', None)
+            collect()
 
     def ending(self, out):
         st = self.st

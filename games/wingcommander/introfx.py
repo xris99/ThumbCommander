@@ -1,7 +1,7 @@
 # introfx.py - the Origin FX opening intro (docs/06 6.2): the orchestra
 # on the sky, the ORION logo zooming past the Earth and the fireworks.
 #
-# Verbatim ports of (wc1-re, GPL-3.0, src/sdl/dos_intro.c):
+# Verbatim ports of (wc1-re, GPL-3.0, src/port/game/dos_intro.c):
 #   SdlDrawDosIntroSky        :44   (the sky frame and the planet)
 #   SdlDrawDosIntroLogo       :55   (logo tiles at scale, C comment :62)
 #   SdlPresentDosIntroFrame   :70   (the 320x128 buffer shown in screen
@@ -23,32 +23,34 @@
 # Positions stay in original-pixel units and are scaled only at the
 # draw site, like every other scene (scramble.py:16-25).
 #
-# Deliberate deviations, all documented:
-#  - music: MainGame starts track 19 before this module and owns the
-#    player. This scene does not query the player's sequence position,
-#    so the original's synchronizedMusic gates remain unsynchronized and
-#    its own fallback (dos_intro.c:328-347) paces the drawing. The
-#    original's opening DrawOrchestra(0) frame is still drawn before the
-#    fallback loops, so frame 0 appears twice exactly as in the C.
-#  - rate: the original ran the FX music-synchronized, so its length is
-#    the Origin FX track's 25 seconds (docs/08-music.md, cue 19; it is
-#    measured at about 24). The port paces the same frames evenly across
-#    that span: 140 ms a picture, all ~177 of them over 25 seconds. The
-#    wait between pictures also watches for buttons so a press can cut
-#    the intro immediately - CheckEscaped is continuously true in the
-#    original.
-#  - input: CheckEscaped reads any button (A/B/MENU), as every loop in
-#    every port scene does; the port's `run` flag is the original's
-#    `running`, and once it is 0 every remaining phase short-circuits.
+# Port notes, all documented:
+#  - music: MainGame starts track 19 before this module, owns the player and
+#    passes it here. Its Origin type-3 markers provide the original's
+#    sequencePosition: positions 1, 2 and 3 gate the orchestra, conductor and
+#    logo phases, while positions 4 and 5 control individual fireworks. Without
+#    a player the original's unsynchronized fallback runs. The opening
+#    DrawOrchestra(0) frame is still drawn before either path, so frame 0 appears
+#    twice exactly as in the C.
+#  - rate: pictures use the original DIBslamReal 62 ms throttle through the
+#    persistent display's cinematic_slam(). No fixed per-picture duration
+#    spreads or compresses the music-synchronized phases; the music markers
+#    gate them.
+#  - input: CheckEscaped reads any button (A/B/MENU), as every loop in every
+#    port scene does; display.poll pumps PC button state without presenting
+#    during the music waits. The port's `run` flag is the original's `running`,
+#    and once it is 0 every remaining phase short-circuits.
 #  - sound: dos_intro.c itself plays no effects; none are invented here.
 #  - frames stream through scramble.py's shared scratch (S._read); the
 #    biggest piece here is the 128x62 sky, within the 128x96 scratch.
+#    A picture draws 5 to 35 of them, so the sets are held in memory, 73 KB,
+#    all but the conductor's 46 KB.
 
 import scramble as S
 import ui
 import wcgfx as G
 import wcmath as M
-from time import ticks_ms, ticks_diff
+from gc import collect
+from time import sleep_ms
 from thumby_engine.platform import display
 
 # the display clip of the original (dos_intro.c:77-78): screen rows
@@ -56,10 +58,8 @@ from thumby_engine.platform import display
 IY0 = S._cy(24)                # 28
 IY1 = S._cy(151) + 1           # 89
 
-# one FX picture every: the whole intro spans the Origin FX music's
-# 25 s (docs/08 cue 19), its ~177 frames at 140 ms
-FX_MS = 140
-
+CONDUCTOR_SET = 10             # ti16.wcs, too big to hold
+MEMORY_RESERVE = 24000         # what holding the sets must leave free
 ACTOR_COUNT = 10               # SDL_PORT_DOS_INTRO_ACTOR_COUNT, :6
 SECTION_COUNT = 12             # :7
 FIREWORK_COUNT = 30            # :8
@@ -280,12 +280,17 @@ def _drawFireworks(fb, sky, fwShape, fw, logoY):
 
 # --- the driver (SdlPlayDosStartupIntro, dos_intro.c:239-479) ------------
 
-def play():
+def play(audio=None):
     """The whole intro, phase by phase, in the C's order. True returns
     when the intro was shown; False when its assets are missing, the
     same skip every hard scene does. A button (the original's
     CheckEscaped) drops `run`, the port's `running`, and every phase
-    after it short-circuits on its loop condition, exactly like C's."""
+    after it short-circuits on its loop condition, exactly like C's.
+
+    ``audio`` is MainGame's phase-owned MusicPlayer. Its Origin type-3
+    marker is the original's sequencePosition and gates the animation
+    and firework phases. Without a player the C fallback still runs.
+    """
     fb = display.buffer
     sec = []
     for i in range(SECTION_COUNT):
@@ -297,60 +302,121 @@ def play():
     if planet is None:
         return False
 
+    # sky and logo, fireworks and planet first: they serve every phase
+    collect()
+    for ss in [sec[0], sec[SECTION_COUNT - 1], planet] + sec[1:-1]:
+        if ss is not sec[CONDUCTOR_SET]:
+            ss.hold(MEMORY_RESERVE)
+
     G.fill_rows(fb, 0, 128, 0)     # DrawFilledViewportRect black (:285)
     ui.wait_release()              # ClearInputKeyState + Flush (:287-288)
 
-    # MainGame plays track 19 independently. This scene does not query
-    # its sequence position, so the unsynchronized fallback paths run.
+    # MainGame starts track 19 before calling this module and owns the
+    # player. Keep the bound getter here rather than importing wcmusic:
+    # the audio modules are unloaded as soon as the intro is over.
+    sequencePosition = (
+        getattr(audio, 'sequence_position', None)
+        if audio is not None else None
+    )
+    synchronizedMusic = [sequencePosition is not None and
+                         sequencePosition() >= 0]
+
+    def position():
+        if sequencePosition is None:
+            return -1
+        return sequencePosition()
+
     run = [True]                   # the original's `running`
-    t0 = ticks_ms()
-    frameNo = [0]                  # the port's presentation schedule
 
     def present():
-        """SdlPresentDosIntroFrame (:70-83): the picture is already in
-        the buffer; copy+slam is display.update, then CheckEscaped. The
-        port paces the next presentation at FX_MS and watches for a
-        button through the wait, so a press cuts in immediately."""
-        display.update()
+        """SdlPresentDosIntroFrame (:70-83): present the prepared picture
+        once, wait for the shared cinematic deadline, then CheckEscaped.
+        The deadline belongs to the persistent display, so it survives
+        scene-module unloading and is shared with the other cinematics."""
+        display.cinematic_slam()
+        display.poll()
         if run[0] and S._key():
             run[0] = False
-        nxt = frameNo[0] + 1
-        while ticks_diff(ticks_ms(), t0) < nxt * FX_MS:
-            if run[0] and S._key():
+
+    def waitForMusic(wanted):
+        """The original's position-gated wait, without presenting a frame.
+        Returns the last position read; -1 means the player went away."""
+        musicPosition = position()
+        while run[0] and musicPosition >= 0 and musicPosition < wanted:
+            display.poll()
+            if S._key():
                 run[0] = False
-                break
-            display.update()
-        frameNo[0] = nxt
+            else:
+                # SdlSleep(1) in C. Audio output continues independently;
+                # only input polling is needed while this wait is active.
+                sleep_ms(1)
+                musicPosition = position()
+        return musicPosition
 
     _drawOrchestra(fb, sec, planet, 0)
     present()                      # :299-300
+    if audio is not None:
+        audio.begin()              # MainGame prepared the song; it starts
+                                   # with the first picture
 
-    # :328-347, the unsynchronized orchestra: 0..31, then 31..12, then
-    # 12..31 again. The first pass re-draws frame 0 - the C drew it at
-    # :300 before falling into this path too.
-    af = 0
-    while run[0] and af < 32:
-        _drawOrchestra(fb, sec, planet, af)
-        present()
-        af += 1
-    af = 31
-    while run[0] and af >= 12:
-        _drawOrchestra(fb, sec, planet, af)
-        present()
-        af -= 1
-    af = 12
-    while run[0] and af < 32:
-        _drawOrchestra(fb, sec, planet, af)
-        present()
-        af += 1
+    if synchronizedMusic[0]:
+        # :301-327: the orchestra follows the music, ping-ponging between
+        # frame 32 and a random minimum after each forward pass.
+        actorDirection = 1
+        actorFrame = 0
+        actorMinimumFrame = 0
+        musicPosition = position()
+        while run[0] and musicPosition >= 0 and musicPosition < 1:
+            _drawOrchestra(fb, sec, planet, actorFrame)
+            present()
+            if actorDirection > 0:
+                actorFrame += 1
+                if actorFrame == 32:
+                    actorMinimumFrame = _rr(0, 13) + 9
+                    actorFrame = 31
+                    actorDirection = -1
+            else:
+                actorFrame -= 1
+                if actorFrame < actorMinimumFrame:
+                    actorFrame = actorMinimumFrame
+                    actorDirection = 1
+            musicPosition = position()
+        if musicPosition < 0:
+            synchronizedMusic[0] = False
 
-    # :349-354: the conductor's cues. The music-sync wait (:355-371)
-    # is not connected to the MainGame player in this scene.
+    if not synchronizedMusic[0]:
+        # :328-347, the unsynchronized orchestra: 0..31, then 31..12, then
+        # 12..31 again. The first pass re-draws frame 0 - the C drew it at
+        # :300 before falling into this path too.
+        af = 0
+        while run[0] and af < 32:
+            _drawOrchestra(fb, sec, planet, af)
+            present()
+            af += 1
+        af = 31
+        while run[0] and af >= 12:
+            _drawOrchestra(fb, sec, planet, af)
+            present()
+            af -= 1
+        af = 12
+        while run[0] and af < 32:
+            _drawOrchestra(fb, sec, planet, af)
+            present()
+            af += 1
+
+    # :349-354: the conductor's cues, then the position-2 wait and cue 20.
     cf = 0
     while run[0] and cf < 20:
         _drawCue(fb, sec, planet, cf)
         present()
         cf += 1
+    if run[0] and synchronizedMusic[0]:
+        musicPosition = waitForMusic(2)
+        if musicPosition < 0:
+            synchronizedMusic[0] = False
+        elif run[0]:
+            _drawCue(fb, sec, planet, 20)
+            present()
 
     # :373-378: the push. distance += distance / 4 + 1 is C integer
     # truncation; the port's // matches.
@@ -373,21 +439,34 @@ def play():
         present()
         dist -= 100
 
-    # :406-446: the fireworks. Without music the start condition at
-    # :415 is always true, so one firework is launched on every pass
-    # until the first five slots are all busy; "finishing" begins at
-    # frame 11 (:430-432, the unsynchronized branch) and the loop
-    # breaks when those five have all retired (:433-445).
+    if run[0] and synchronizedMusic[0]:
+        # :392-404: hold the revealed logo until position 3.
+        musicPosition = waitForMusic(3)
+        if musicPosition < 0:
+            synchronizedMusic[0] = False
+
+    # :406-446: individual fireworks are launched randomly before
+    # position 4, unconditionally from position 4, and retire from
+    # position 5. The no-music fallback keeps its original frame-11 gate.
     fw = [[-1, 0, 0, 0] for _ in range(FIREWORK_COUNT)]
     ff = 0
     finishing = 0
     while run[0]:
+        musicPosition = position() if synchronizedMusic[0] else -1
+        if synchronizedMusic[0] and musicPosition < 0:
+            synchronizedMusic[0] = False
         if not finishing:
-            _startFirework(fw, INITIAL_FIREWORKS)
+            if (not synchronizedMusic[0] or musicPosition >= 4 or
+                    _rr(0, 5) == 0):
+                _startFirework(fw, INITIAL_FIREWORKS)
         _drawFireworks(fb, sec[0], sec[SECTION_COUNT - 1], fw, logoY)
         present()
         ff += 1
-        if ff > 10:
+        if synchronizedMusic[0]:
+            musicPosition = position()
+            if musicPosition >= 5:
+                finishing = 1
+        elif ff > 10:
             finishing = 1
         if finishing:
             empty = 0

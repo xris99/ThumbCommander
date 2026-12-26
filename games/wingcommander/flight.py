@@ -17,7 +17,7 @@ from thumby_engine.platform import (display, buttonA, buttonB, buttonU,
 from array import array
 from struct import unpack_from
 from random import randint
-from gc import collect
+from gc import collect, mem_free
 import sys
 from time import ticks_ms, ticks_diff, ticks_add
 import ui
@@ -102,6 +102,11 @@ def stick_knob(st_x, st_y):
     pitch and yaw axes, the same axes determine_pilot_hand reads."""
     return (HAND_GX + tdiv(st_y * STICK_TRAVEL, 9),
             HAND_GY - tdiv(st_x * STICK_TRAVEL, 9))
+
+
+# Free heap below which a flight stays silent: the effects player takes
+# some 10 KB, and the flight must keep the rest.
+AUDIO_ROOM = 26000
 
 
 def num(n):
@@ -227,11 +232,34 @@ class Flight:
         self.auto_blink = 0
 
     # --- phase-owned FM effects ------------------------------------------------
-    def _new_audio(self):
-        import wcaudio
-        player = wcaudio.Player(start_output=False, root=D.A)
-        del wcaudio
-        return player
+    def open_audio(self):
+        """Load the effects player and start its output. Called before the
+        first turn: at the first shot it would hold up the fight."""
+        if not self.sfx or self.audio is not None:
+            return
+        try:
+            collect()
+            if mem_free() < AUDIO_ROOM:
+                raise MemoryError('%d bytes free' % mem_free())
+            import wcsfx
+            audio = wcsfx.EffectPlayer(start_output=False)
+            del wcsfx
+            self.audio = audio
+            if audio.effects is None:
+                raise OSError('no tim.wc or sfx.wc')
+            audio.set_volume(self.opts.get('volume', 75))
+            if not audio._start_output():
+                raise audio._output_error
+            collect()
+            print('WC mem effects', mem_free())
+        except Exception as exc:
+            self._audio_failed(exc)
+
+    def _audio_failed(self, exc):
+        # Say why, and do not try again at every shot.
+        print('WC audio: no effects:', repr(exc))
+        self._close_audio()
+        self.sfx = False
 
     def _close_audio(self):
         audio = self.audio
@@ -242,7 +270,9 @@ class Flight:
         except Exception:
             pass
         del audio
-        # No Flight method keeps a module-global reference to wcaudio.
+        # No Flight method keeps a module-global reference to these. wcfm
+        # and wcout stay: core 1 uses wcout as long as the game runs.
+        sys.modules.pop('wcsfx', None)
         sys.modules.pop('wcaudio', None)
         collect()
 
@@ -279,24 +309,15 @@ class Flight:
             tag = source
         try:
             if self.audio is None:
-                self.audio = self._new_audio()
-            if self.audio.effects is None:
-                self._close_audio()
-                return
-            self.audio.set_volume(self.opts.get('volume', 75))
+                self.open_audio()
+                if self.audio is None:
+                    return
             if self.audio._output_error is not None:
-                self._close_audio()
-                return
-            if not self.audio._output and not self.audio._start_output():
-                self._close_audio()
-                return
-            if self.audio._output_error is not None:
-                self._close_audio()
-                return
+                raise self.audio._output_error
             self.audio.play_effect(number, tag=tag, priority=priority,
                                    volume=volume, note=note, target=target)
-        except Exception:
-            self._close_audio()
+        except Exception as exc:
+            self._audio_failed(exc)
 
     def _sound_source_active(self, source):
         """Whether a queued or playing effect owns this source object."""
@@ -393,7 +414,7 @@ class Flight:
                     self.ckbuf = None
             if self.ckbuf is not None:
                 d = self.ckbuf
-                f = open(D.A + name, 'rb')
+                f = D.asset(name)
                 n = f.readinto(d)
                 f.close()
                 if n == len(d):
@@ -1022,6 +1043,11 @@ class Flight:
             if self.l_dn:
                 self.do_autopilot()
                 self.b_combo = True
+        # Read both roll buttons even when shift is not held.  Otherwise
+        # a short-circuit read leaves their PC edges pending and a later
+        # shifted turn can inherit an old tap.
+        roll_l = options.key(options.ROLL_L).pressed()
+        roll_r = options.key(options.ROLL_R).pressed()
         if b:
             # Roll is a shifted gesture whatever SHIFT_REQ says for
             # it: the MOVE LEFT and RIGHT lines already drive yaw
@@ -1029,10 +1055,10 @@ class Flight:
             # unshifted roll there would fight them; the options
             # screen therefore does not offer the roll lines for the
             # shift toggle (options.GATE_LO, options.GATE_HI).
-            if options.key(options.ROLL_L).pressed():
+            if roll_l:
                 want_r = f[D.T_ROLL][t]
                 self.b_combo = True
-            if options.key(options.ROLL_R).pressed():
+            if roll_r:
                 want_r = -f[D.T_ROLL][t]
                 self.b_combo = True
         else:
@@ -1050,7 +1076,11 @@ class Flight:
                 want_y = f[D.T_YAW][t]
             if rt:
                 want_y = -f[D.T_YAW][t]
-        fire = self.l_a or options.wanted(options.FIRE)
+        # Sample FIRE even when the latch already requests guns; the latch
+        # is game state, not a reason to strand the button's input edge.
+        fire = options.wanted(options.FIRE)
+        if self.l_a:
+            fire = True
         self.l_b = self.l_up = self.l_dn = self.l_a = False
         # the stick moves the rates a third of the way each turn
         p.rp += self._ease(p.rp, want_p)
@@ -1062,7 +1092,12 @@ class Flight:
         # now (options.py header), so both bumpers together on their
         # default keys brake and throttle at once and net out to
         # nothing.
-        if options.wanted(options.ABURN):
+        # Read every bumper action before choosing the priority branch.
+        # The branch itself still gives afterburner, then throttle, then brake.
+        aburn = options.wanted(options.ABURN)
+        throttle = options.wanted(options.THROTTLE)
+        brake = options.wanted(options.BRAKE)
+        if aburn:
             if p.fuel > 0:
                 # your_afterburner: eight turns initially, then a two-turn
                 # continuation.  While the timer is above two the reference
@@ -1081,9 +1116,9 @@ class Flight:
                     if w.tick > self.afterburner_sound_deadline:
                         self.afterburner_sound_deadline = w.tick + 6
                         w.sound(12)
-        elif options.wanted(options.THROTTLE):
+        elif throttle:
             w.celerate(p, 0x100)
-        elif options.wanted(options.BRAKE):
+        elif brake:
             w.celerate(p, -0x100)
         if w.result == 0 and options.wanted(options.EJECT):
             # EJECT by button, straight out as ThumbCommander's EJECT

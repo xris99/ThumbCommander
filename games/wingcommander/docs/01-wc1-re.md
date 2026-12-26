@@ -194,7 +194,7 @@ data in your `GAMEDAT`:
   cutscene files `MIDGAME.V06` to `V08`. The handling is in `SDL_PORT`
   blocks (`SdlPlayingSm2()`).
 - The DOS game shows an Origin FX logo before the title; KS dropped
-  it. `src/sdl/dos_intro.c` restores it.
+  it. `src/port/game/dos_intro.c` restores it.
 - Speech (`src/sdl/speech.c`, `voices/`) is a modern addition for
   user-supplied recordings. The DOS game has no speech. Its only
   relevance here: `SdlVoiceMouthFrame` shows how to retime the mouth

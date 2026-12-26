@@ -7,17 +7,110 @@
 
 from struct import unpack_from
 from array import array
+from gc import mem_free
 import os
 import wcgfx
 
 A = 'assets/'
 
+# On the Thumby all assets are in one file, pack.wc (tool/deploy.py makes
+# it), and that file stays open. Opening a file by name makes the file
+# system search the whole directory; with some 150 files in there it takes
+# so long that a scene opening one per sprite cannot keep its pace.
+# pack.wc: 'WCPK', the number of files, then for each file the hash of its
+# name (ascending), its offset and its size, all 32 bits. On the PC there
+# is no pack and every asset is a file.
+_pack = None
+_index = None
+
+
+def _open_pack():
+    global _pack, _index
+    try:
+        f = open(A + 'pack.wc', 'rb')
+    except OSError:
+        return
+    head = f.read(8)
+    if len(head) != 8 or head[:4] != b'WCPK':
+        raise ValueError('bad pack.wc')
+    _index = array('i', f.read(12 * unpack_from('<i', head, 4)[0]))
+    _pack = f
+
+
+def _find(name):
+    """Position of name in the index, or -1."""
+    h = 0
+    for c in name.encode():
+        h = ((h << 5) - h + c) & 0xFFFFFF
+    lo = 0
+    hi = len(_index) // 3 - 1
+    while lo <= hi:
+        mid = (lo + hi) >> 1
+        k = _index[mid * 3]
+        if k == h:
+            return mid * 3
+        if k < h:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+
+class _Part:
+    """One asset inside the pack, used like a file."""
+
+    def __init__(self, f, start, size):
+        self.f = f
+        self.start = start
+        self.size = size
+        self.pos = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def close(self):
+        if self.f is not _pack:
+            self.f.close()
+
+    def seek(self, pos):
+        self.pos = pos
+
+    def read(self, n=-1):
+        left = max(0, self.size - self.pos)
+        if n < 0 or n > left:
+            n = left
+        self.f.seek(self.start + self.pos)
+        self.pos += n
+        return self.f.read(n)
+
+    def readinto(self, view):
+        left = max(0, self.size - self.pos)
+        if len(view) > left:
+            view = memoryview(view)[:left]
+        self.f.seek(self.start + self.pos)
+        self.pos += len(view)
+        return self.f.readinto(view)
+
+
+def asset(name, own=False):
+    """Open an asset for reading. All of them share the pack's one file
+    position, so read from the game's own code only. Something that reads
+    from a callback, like the music, needs own=True: a file of its own."""
+    if _pack is None:
+        return open(A + name, 'rb')
+    i = _find(name)
+    if i < 0:
+        raise OSError(2)
+    return _Part(open(A + 'pack.wc', 'rb') if own else _pack,
+                 _index[i + 1], _index[i + 2])
+
 
 def exists(name):
-    """Stat, never open: open allocates the filesystem's own file
-    buffer - 1,148 bytes on ThumbyColor - and a fragmented heap has
-    refused that ask in a tight phase (device log, docs/12 12.1).
-    A stat costs a small tuple, nothing wide."""
+    if _pack is not None:
+        return _find(name) >= 0
     try:
         os.stat(A + name)
         return True
@@ -26,10 +119,13 @@ def exists(name):
 
 
 def load(name):
-    f = open(A + name, 'rb')
+    f = asset(name)
     d = f.read()
     f.close()
     return d
+
+
+_open_pack()
 
 
 def cstr(raw, start=0, limit=-1):
@@ -127,14 +223,14 @@ class Ai:
 # --- sprites -----------------------------------------------------------------
 
 class SpriteSet:
-    """Frame table of one .wcs file. The file itself is only opened for
-    the moment a frame is read (a cache miss), so a mission with many
-    ship types holds no file handles open."""
+    """Frame table of one .wcs file. The pixels stay in the file until
+    a frame is read (a cache miss)."""
     _uid = 0
+    data = None                     # the whole file, see hold()
 
     def __init__(self, name):
-        self.name = A + name
-        f = open(self.name, 'rb')
+        self.name = name
+        f = asset(name)
         head = f.read(8)
         self.n = head[4]
         self.res = head[5]
@@ -149,10 +245,29 @@ class SpriteSet:
             unpack_from('<I', self.table, frame * 8)[0] != 0
 
     def read(self, off, view):
-        f = open(self.name, 'rb')
+        if self.data is not None:
+            view[:] = self.data[off:off + len(view)]
+            return
+        f = asset(self.name)
         f.seek(off)
         f.readinto(view)
         f.close()
+
+    def hold(self, reserve):
+        """Keep the whole file in memory if `reserve` bytes stay free:
+        for a scene that draws many frames per picture."""
+        if self.data is None:
+            f = asset(self.name)
+            last = 0
+            for i in range(self.n):
+                off, w, h = unpack_from('<IBB', self.table, i * 8)
+                last = max(last, off + w * h)
+            if mem_free() - last > reserve:
+                try:
+                    self.data = memoryview(f.read(last))
+                except MemoryError:
+                    pass
+            f.close()
 
 
 # Frame pools of a flight: (slots, bytes per slot), smallest first. The
@@ -307,7 +422,7 @@ class Mission:
     """One MODULE mission record (LoadMissionData)."""
 
     def __init__(self, campaign, series, mission):
-        f = open(A + 'mod%d.wc' % campaign, 'rb')
+        f = asset('mod%d.wc' % campaign)
         head = f.read(8)
         count, stride = unpack_from('<HH', head, 4)
         index = mission + series * 4
@@ -398,7 +513,7 @@ class Campaign:
 
 def briefing_packet(campaign, series, mission):
     """The BRIEFING.00x packet of one mission (b'' if absent)."""
-    f = open(A + 'brf%d.wc' % campaign, 'rb')
+    f = asset('brf%d.wc' % campaign)
     n = unpack_from('<I', f.read(8), 4)[0]
     index = mission + series * 4
     if index >= n:
@@ -464,7 +579,7 @@ class Backdrops:
     SIZE = PIC_SIZE
 
     def __init__(self):
-        f = open(A + 'bdrop.wc', 'rb')
+        f = asset('bdrop.wc')
         if f.read(4) != b'WBD1':
             raise ValueError('bdrop.wc is not WBD1')
         self.n = f.read(1)[0]
@@ -485,7 +600,7 @@ class Backdrops:
         return self.table[2 * i + 1] & 1
 
     def read(self, i, view):
-        f = open(A + 'bdrop.wc', 'rb')
+        f = asset('bdrop.wc')
         f.seek(self.base + i * self.SIZE)
         f.readinto(view)
         f.close()
@@ -512,7 +627,7 @@ class Scene:
 
     def __init__(self, scene):
         self.name = 'mid%02d.wc' % scene
-        f = open(A + self.name, 'rb')
+        f = asset(self.name)
         head = f.read(12)
         if head[:4] != b'WCG1':
             raise ValueError(self.name + ' is not WCG1')
@@ -534,7 +649,7 @@ class Scene:
         return self.v[v]
 
     def block(self, off, n):
-        f = open(A + self.name, 'rb')
+        f = asset(self.name)
         f.seek(off)
         d = f.read(n)
         f.close()
@@ -564,7 +679,7 @@ class Scene:
         n = w * h
         if off == 0 or n == 0:
             return None
-        f = open(A + self.name, 'rb')
+        f = asset(self.name)
         f.seek(base + off)
         f.readinto(view[0:n])
         f.close()

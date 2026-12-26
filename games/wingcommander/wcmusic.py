@@ -1,121 +1,47 @@
-"""Menu music sequencer for the shared AdLib renderer in wcaudio.
+"""Song sequencer for the AdLib driver in wcaudio.py: menus and scenes.
 
-This module is intentionally separate from the flight effects core.  A menu
-owns a MusicPlayer; before flight it is closed and both wcmusic and
-wcaudio can be popped.  Flight imports only the smaller wcaudio core.
+Port of the sequencer in wc1-re's originfx.cpp: standard MIDI events plus
+Origin's 0xFE events (loops, exits, branches, marks). A song stays in
+mus.wc and is read in small pieces - the title song alone has 22 KB,
+which the Thumby does not have to spare next to the title's pictures.
+
+The menus own a MusicPlayer; before a flight it is closed and wcmusic,
+wcaudio and wcfm are popped (MainGame._unload_audio_modules).
 """
 
 from array import array
-from struct import unpack_from
-import os
+from micropython import const
 
-from wcaudio import (Player, RATE, MUSIC_VOICES, MUSIC_CHANNELS, VS,
-                     V_ACTIVE, V_KEY, V_STAGE_M, V_STAGE_C, V_PITCH_STAGE,
-                     percussion_note)
+import wcdata as D
+from wcaudio import Player, BLOCKS, percussion_note
 
-EV_META = 256
-EV_FE = 257
-EV_SYSEX = 258
-MAX_TRACKS = 19
-
-
-def _s16(value):
-    return value - 65536 if value >= 32768 else value
+MAX_TRACKS = const(32)
+WINDOW = const(64)              # bytes of a track kept in memory
+MAX_EVENTS = 4096               # in one tick; more is a loop without end
 
 
 class MusicPlayer(Player):
-    """A Player with the original MIDI/FE song sequencer."""
+    """A Player with the original's song sequencer."""
 
-    def __init__(self, music=True, start_output=True, root='assets/'):
-        # The base constructor loads only timbres and effects.  The song
-        # index is small, but the selected MIDI buffer is phase-owned here.
-        # Do not start the output thread until every sequencer field exists.
-        super().__init__(start_output=False, root=root)
+    def __init__(self, music=True, start_output=True):
         self.music_enabled = music
-        self.song = None
+        self.file = None
+        self.index = None
         self.song_number = -1
         self.song_count = 0
-        self.song_offsets = array('i')
-        self.song_sizes = array('i')
-        self.track_count = 0
-        self.track_off = array('i')
-        self.track_len = array('i')
-        self.track_pos = array('i')
-        self.track_wait = array('i')
-        self.track_delta = array('i')
-        self.track_status = array('i')
-        self.track_active = array('i')
+        self.tracks = 0
         self.division = 480
-        self.tempo = 500000
-        self.tick_step = 1
-        self.tick_acc = 0
-        self.service_acc = 0
-        self.env_acc = 0
-        self.music_playing = False
         self.song_finished = False
         self.loop = True
         self.leaving = False
         self.branch = 0
-        self.marker = -1
-        self.ev_kind = 0
-        self.ev_a = 0
-        self.ev_b = 0
-        self.ev_data_pos = 0
-        self.ev_data_len = 0
-        self.ev_at = 0
-        self.ev_end = 0
-        self._varlen_value = 0
-        self._varlen_pos = 0
-        if music and self.bank is not None:
-            try:
-                self._read_music_index()
-            except (OSError, ValueError, IndexError, MemoryError):
-                self.song_count = 0
-        if start_output:
+        self.marker = 0         # position zero until the first mark
+        self.pending = 0        # ticks until the next event of any track
+        super().__init__(start_output=False)
+        if start_output and self.bank is not None:
             self._start_output()
 
-    def close(self):
-        super().close()
-        self.song_offsets = None
-        self.song_sizes = None
-
-    def _read_music_index(self):
-        with open(os.path.join(self.root, 'mus.wc'), 'rb') as f:
-            head = f.read(8)
-            if len(head) != 8 or head[:4] != b'WCM1':
-                raise ValueError('bad mus.wc')
-            self.song_count = head[4] | (head[5] << 8)
-            if self.song_count <= 0 or self.song_count > 256:
-                raise ValueError('bad song count')
-            raw = f.read(self.song_count * 8)
-            if len(raw) != self.song_count * 8:
-                raise ValueError('short mus.wc index')
-            for i in range(self.song_count):
-                self.song_offsets.append(unpack_from('<I', raw, i * 4)[0])
-                self.song_sizes.append(unpack_from(
-                    '<I', raw, self.song_count * 4 + i * 4)[0])
-
-    def _unload_song(self):
-        self.song = None
-        self.song_number = -1
-        self.track_count = 0
-        self.track_off = array('i')
-        self.track_len = array('i')
-        self.track_pos = array('i')
-        self.track_wait = array('i')
-        self.track_delta = array('i')
-        self.track_status = array('i')
-        self.track_active = array('i')
-        self.music_playing = False
-        self.song_finished = False
-        for i in range(MUSIC_VOICES):
-            off = i * VS
-            if self.v[off + V_ACTIVE]:
-                self.v[off + V_KEY] = 0
-                self.v[off + V_STAGE_M] = 3
-                self.v[off + V_STAGE_C] = 3
-                self.v[off + V_PITCH_STAGE] = 0
-
+    # ---------------------------------------------------------------- song
     def unload_song(self):
         self._lock.acquire()
         try:
@@ -125,7 +51,22 @@ class MusicPlayer(Player):
 
     unload_music = unload_song
 
+    def _unload_song(self):
+        self.music_playing = False
+        self.song_finished = False
+        self.song_number = -1
+        self.tracks = 0
+        f = self.file
+        self.file = None
+        if f is not None:
+            f.close()
+        self.window = self.view = None
+        self.first = self.end = self.pos = self.wait = self.status = None
+        self.base = None
+        self._all_notes_off(-1)
+
     def play_music(self, number, loop=True):
+        """Start song `number` of mus.wc. False if there is no such song."""
         self._lock.acquire()
         try:
             if not self.music_enabled or self.bank is None:
@@ -133,284 +74,278 @@ class MusicPlayer(Player):
             if number == self.song_number and self.music_playing:
                 return True
             self._unload_song()
-            if number < 0 or number >= self.song_count:
-                return False
-            size = self.song_sizes[number]
-            if size <= 0 or size > 1024 * 1024:
-                return False
-            with open(os.path.join(self.root, 'mus.wc'), 'rb') as f:
-                f.seek(self.song_offsets[number])
-                data = bytearray(size)
-                if f.readinto(data) != size:
-                    return False
-            self.song = data
-            if not self._parse_song():
-                self.song = None
+            try:
+                self._open_song(number)
+            except (OSError, ValueError) as exc:
+                print('WC audio: song %d:' % number, repr(exc))
+                self._unload_song()
                 return False
             self.song_number = number
             self.loop = loop
+            self.leaving = False
+            # branch belongs to the caller; a new song does not reset it
+            self.marker = 0
+            self.tick_due = 0           # the first tick is due at once
             self.music_playing = True
-            self.song_finished = False
             return True
-        except (OSError, ValueError, IndexError, MemoryError):
-            self.song = None
-            self.music_playing = False
-            return False
         finally:
             self._lock.release()
 
-    def _parse_song(self):
-        song = self.song
-        if song is None or len(song) < 14 or song[:4] != b'MThd':
-            return False
-        hlen = unpack_from('>I', song, 4)[0]
-        ntrk = unpack_from('>H', song, 10)[0]
-        division = unpack_from('>H', song, 12)[0]
-        if ntrk <= 0 or ntrk > MAX_TRACKS or division == 0:
-            return False
-        pos = 8 + hlen
-        self.track_count = ntrk
-        self.division = division
-        for i in range(ntrk):
-            if pos + 8 > len(song) or song[pos:pos + 4] != b'MTrk':
+    def _open_song(self, number):
+        """Find the song and its tracks; read the first delta times."""
+        # its own handle: the song is read from a timer callback
+        self.file = f = D.asset('mus.wc', own=True)
+        head = f.read(6)
+        if len(head) != 6 or head[:4] != b'WCM1':
+            raise ValueError('bad mus.wc')
+        self.song_count = count = head[4] | (head[5] << 8)
+        if number < 0 or number >= count:
+            raise ValueError('no such song')
+        f.seek(8 + number * 4)
+        at = int.from_bytes(f.read(4), 'little')
+        f.seek(8 + (count + number) * 4)
+        last = at + int.from_bytes(f.read(4), 'little')
+        f.seek(at)
+        head = f.read(14)
+        if len(head) != 14 or head[:4] != b'MThd':
+            raise ValueError('not MIDI')
+        n = (head[10] << 8) | head[11]
+        self.division = (head[12] << 8) | head[13]
+        if not 0 < n <= MAX_TRACKS or not 0 < self.division < 32768:
+            raise ValueError('bad MIDI header')
+        self.first = array('i')
+        self.end = array('i')
+        at += 8 + int.from_bytes(head[4:8], 'big')
+        while len(self.first) < n:
+            f.seek(at)
+            head = f.read(8)
+            size = int.from_bytes(head[4:8], 'big')
+            if len(head) != 8 or at + 8 + size > last:
+                raise ValueError('short song')
+            at += 8
+            if head[:4] == b'MTrk':
+                self.first.append(at)
+                self.end.append(at + size)
+            at += size
+        self.pos = array('i', self.first)
+        self.wait = array('i', self.first)      # ticks; -1 = track done
+        self.base = array('i', [-WINDOW] * n)   # file offset of its window
+        self.window = bytearray(n * WINDOW)
+        self.view = memoryview(self.window)
+        self.status = bytearray(n)
+        self.tracks = n
+        self._rewind()
+
+    def _rewind(self):
+        self._tempo(500000)
+        self.pending = 0
+        for t in range(self.tracks):
+            self.pos[t] = self.first[t]
+            self.status[t] = 0
+            self.wait[t] = 0
+            self._read_wait(t)
+
+    def _tempo(self, tempo):
+        # 65536ths of a tick per block
+        self.tick_step = max(1, (self.division * 1000000 << 20) //
+                             (tempo * BLOCKS))
+
+    # --------------------------------------------------------------- bytes
+    def _byte(self, t):
+        """The next byte of track t. Past its end the track is done."""
+        pos = self.pos[t]
+        if pos >= self.end[t]:
+            self.wait[t] = -1
+            return 0
+        i = pos - self.base[t]
+        if i < 0 or i >= WINDOW:
+            self.file.seek(pos)
+            self.file.readinto(self.view[t * WINDOW:(t + 1) * WINDOW])
+            self.base[t] = pos
+            i = 0
+        self.pos[t] = pos + 1
+        return self.window[t * WINDOW + i]
+
+    def _number(self, t):
+        """A MIDI variable-length number."""
+        value = 0
+        for _ in range(4):
+            b = self._byte(t)
+            value = (value << 7) | (b & 127)
+            if b < 128:
+                break
+        return value
+
+    def _read_wait(self, t):
+        value = self._number(t)
+        if self.wait[t] >= 0:
+            self.wait[t] = value
+
+    # ----------------------------------------------------------- sequencer
+    def _tick(self):
+        """Play what is due now (OriginFxPlayDueEvents). Returns the time
+        to the next event, in 65536ths of a tick."""
+        wait = self.wait
+        n = self.tracks
+        if self.pending:
+            for t in range(n):
+                if wait[t] > 0:
+                    wait[t] -= self.pending
+        events = 0
+        t = 0
+        # Always the first due track: an event may make an earlier track
+        # wait, never make one due, so going up and staying on a track
+        # until it waits gives the original's order.
+        while t < n:
+            if wait[t]:
+                t += 1
+                continue
+            events += 1
+            if events > MAX_EVENTS:
+                self._finish()
+                self.loop = False
+            else:
+                self._event(t)
+            if self.song_finished:
+                break
+        soonest = 0
+        if not self.song_finished:
+            for t in range(n):
+                if wait[t] > 0 and (not soonest or wait[t] < soonest):
+                    soonest = wait[t]
+            if not soonest:
+                self._finish()              # the last track has ended
+        if self.song_finished:
+            self.music_playing = False
+            if self.loop and not self.leaving:
+                self.song_finished = False
+                self.music_playing = True
+                self._rewind()
+            return 65536
+        if soonest > 4096:                  # keep the arithmetic small
+            soonest = 4096
+        self.pending = soonest
+        return soonest << 16
+
+    def _finish(self):
+        """OriginFxFinishSong."""
+        self._all_notes_off(-1)
+        self.song_finished = True
+
+    def _event(self, t):
+        """OriginFxPlayTrackEvent: one event and the delta time after it."""
+        status = self._byte(t)
+        if self.wait[t] < 0:
+            return
+        if status == 0xFF:
+            kind = self._byte(t)
+            size = self._number(t)
+            after = self.pos[t] + size
+            if kind == 0x2F:
+                self.wait[t] = -1
+                return
+            if kind == 0x51 and size == 3:
+                tempo = (self._byte(t) << 16) | (self._byte(t) << 8)
+                tempo |= self._byte(t)
+                if tempo:
+                    self._tempo(tempo)
+            self.pos[t] = after
+        elif status == 0xFE:
+            if not self._origin_event(t):
+                return
+        elif status >= 0xF0:
+            size = self._number(t)
+            self.pos[t] += size
+        else:
+            if status >= 0x80:
+                self.status[t] = status
+                a = self._byte(t)
+            else:
+                a = status                  # running status
+                status = self.status[t]
+                if not status:
+                    self.wait[t] = -1
+                    return
+            command = status >> 4
+            b = 0 if command == 12 or command == 13 else self._byte(t)
+            if self.wait[t] < 0:
+                return
+            self._channel_event(command, status & 15, a, b)
+        self._read_wait(t)
+
+    def _channel_event(self, command, channel, a, b):
+        """OriginFxDispatchChannelEvent."""
+        if command == 8 or command == 9:
+            if channel == 9:
+                mapped = percussion_note(a)
+                if mapped is None:
+                    return
+                channel, a = mapped
+            if command == 9 and b:
+                self._note_on(channel, a, b)
+            else:
+                self._note_off(channel, a)
+        elif command == 11:
+            self._control_change(channel, a, b)
+        elif command == 12:
+            self._set_program(channel, a)
+        elif command == 14:
+            self._bend(channel, (a | (b << 7)) - 8192)
+
+    def _origin_event(self, t):
+        """0 loop, 1 end if leaving, 2 jump if leaving, 3 mark, 4/5 branch.
+        False when the song or the track has ended here."""
+        kind = self._byte(t)
+        size = self._byte(t)
+        data = self.pos[t]
+        a = self._byte(t) if size else 0
+        b = self._byte(t) if size > 1 else 0
+        c = self._byte(t) if size > 2 else -1
+        jump = False
+        if kind == 0:
+            jump = not self.leaving
+        elif kind == 1:
+            if self.leaving:
+                self._finish()
                 return False
-            size = unpack_from('>I', song, pos + 4)[0]
-            pos += 8
-            if pos + size > len(song):
+        elif kind == 2:
+            jump = self.leaving
+        elif kind == 3:
+            if size:
+                self.marker = a
+        elif kind == 4:
+            jump = c >= 0 and c != self.branch
+        elif kind == 5:
+            jump = c == self.branch
+        self.pos[t] = data + size
+        if jump and size > 1:
+            back = a | (b << 8)
+            if back >= 32768:
+                back -= 65536
+            self._control_change(self.status[t] & 15, 123, 0)
+            data -= back
+            if data < self.first[t] or data >= self.end[t]:
+                self.wait[t] = -1
                 return False
-            self.track_off.append(pos)
-            self.track_len.append(size)
-            self.track_pos.append(pos)
-            self.track_wait.append(0)
-            self.track_delta.append(0)
-            self.track_status.append(0)
-            self.track_active.append(1)
-            pos += size
-        self.tick_acc = 0
-        self.service_acc = 0
-        self.env_acc = 0
-        self.tempo = 500000
-        self._set_tempo(500000)
-        self.leaving = False
-        # branch is a playback selector owned by the caller; do not reset
-        # it while loading a new arrangement of the same song.
-        self.marker = -1
+            self.pos[t] = data
         return True
 
-    def _restart_song(self):
-        for i in range(self.track_count):
-            self.track_pos[i] = self.track_off[i]
-            self.track_wait[i] = 0
-            self.track_delta[i] = 0
-            self.track_status[i] = 0
-            self.track_active[i] = 1
-        self.tick_acc = 0
-        self.song_finished = False
-        self.music_playing = True
-
+    # ------------------------------------------------------- for the scenes
     def set_leaving(self, value=True):
+        """The song takes its exits from now on and ends there."""
         self.leaving = bool(value)
 
     def set_branch(self, value):
         self.branch = value
 
-    def _read_varlen(self, pos):
-        value = 0
-        while pos < len(self.song):
-            b = self.song[pos]
-            pos += 1
-            value = (value << 7) | (b & 0x7F)
-            if not b & 0x80:
-                self._varlen_value = value
-                self._varlen_pos = pos
-                return
-            if value > 0x0FFFFFFF:
-                break
-        self._varlen_value = 0
-        self._varlen_pos = len(self.song)
+    def sequence_position(self):
+        """The song's last mark, or -1 when no song is loaded. A finished
+        song keeps its position."""
+        return self.marker if self.tracks else -1
 
-    def _read_event(self, track):
-        song = self.song
-        pos = self.track_pos[track]
-        end = self.track_off[track] + self.track_len[track]
-        if pos >= end:
-            self.track_active[track] = 0
-            return
-        self.ev_at = pos
-        b = song[pos]
-        if b == 0xFF:
-            kind = song[pos + 1]
-            self._read_varlen(pos + 2)
-            length = self._varlen_value
-            data_pos = self._varlen_pos
-            self.ev_kind = EV_META
-            self.ev_a = kind
-            self.ev_b = length
-            self.ev_data_pos = data_pos
-            self.ev_data_len = length
-            self.ev_end = min(end, data_pos + length)
-            self.track_pos[track] = self.ev_end
-            return
-        if b == 0xFE:
-            kind = song[pos + 1]
-            length = song[pos + 2]
-            data_pos = pos + 3
-            self.ev_kind = EV_FE
-            self.ev_a = kind
-            self.ev_b = length
-            self.ev_data_pos = data_pos
-            self.ev_data_len = length
-            self.ev_end = min(end, data_pos + length)
-            self.track_pos[track] = self.ev_end
-            return
-        if b in (0xF0, 0xF7):
-            self._read_varlen(pos + 1)
-            length = self._varlen_value
-            data_pos = self._varlen_pos
-            self.ev_kind = EV_SYSEX
-            self.ev_a = b
-            self.ev_b = length
-            self.ev_data_pos = data_pos
-            self.ev_data_len = length
-            self.ev_end = min(end, data_pos + length)
-            self.track_pos[track] = self.ev_end
-            return
-        status = b
-        if b & 0x80:
-            pos += 1
-            self.track_status[track] = b
-        else:
-            status = self.track_status[track]
-            if status < 0x80:
-                self.track_active[track] = 0
-                return
-        self.ev_kind = status
-        self.ev_a = song[pos] if pos < end else 0
-        self.ev_b = song[pos + 1] if pos + 1 < end else 0
-        self.ev_data_pos = pos
-        self.ev_data_len = 1 if (status & 0xE0) == 0xC0 else 2
-        self.ev_end = min(end, pos + self.ev_data_len)
-        self.track_pos[track] = self.ev_end
-
-    def _set_tempo(self, tempo):
-        if tempo <= 0:
-            tempo = 500000
-        self.tempo = tempo
-        self.tick_step = ((self.division * 1000000) << 16) // max(
-            1, tempo * RATE)
-
-    def _jump(self, track):
-        if self.ev_data_len < 2:
-            return False
-        p = self.ev_data_pos
-        off = _s16(self.song[p] | (self.song[p + 1] << 8))
-        target = self.ev_data_pos - off
-        status = self.track_status[track]
-        if status >= 0x80:
-            self._control_change(status & 15, 123, 0)
-        base = self.track_off[track]
-        end = base + self.track_len[track]
-        if target < base or target >= end:
-            return False
-        self.track_pos[track] = target
-        self.track_wait[track] = 0
-        self.track_delta[track] = 0
-        return True
-
-    def _handle_event(self, track):
-        kind = self.ev_kind
-        channel = kind & 15 if 0x80 <= kind <= 0xEF else -1
-        command = kind & 0xF0 if 0x80 <= kind <= 0xEF else kind
-        note = self.ev_a
-        if command in (0x80, 0x90) and channel == 9:
-            mapped = percussion_note(note)
-            if mapped is None:
-                return False
-            channel, note = mapped
-        if command == 0x80 or (command == 0x90 and self.ev_b == 0):
-            self._note_off(channel, note)
-        elif command == 0x90:
-            self._note_on(channel, note, self.ev_b)
-        elif command == 0xB0:
-            self._control_change(channel, self.ev_a, self.ev_b)
-        elif command == 0xC0:
-            self._set_program(channel, self.ev_a)
-        elif command == 0xE0:
-            value = self.ev_a | (self.ev_b << 7)
-            self.c[channel * 6 + 3] = value - 8192
-            self._update_channel_voices(channel, update_frequency=True)
-        elif kind == EV_META:
-            if self.ev_a == 0x51 and self.ev_data_len >= 3:
-                p = self.ev_data_pos
-                self._set_tempo((self.song[p] << 16) |
-                                (self.song[p + 1] << 8) | self.song[p + 2])
-            elif self.ev_a == 0x2F:
-                self.track_active[track] = 0
-        elif kind == EV_FE:
-            typ = self.ev_a
-            if typ == 0:
-                if not self.leaving and self._jump(track):
-                    return True
-            elif typ == 1:
-                if self.leaving:
-                    self._all_notes_off(-1)
-                    for i in range(self.track_count):
-                        self.track_active[i] = 0
-                    self.loop = False
-                    self.song_finished = True
-                    self.music_playing = False
-            elif typ == 2:
-                if self.leaving and self._jump(track):
-                    return True
-            elif typ == 3:
-                if self.ev_data_len:
-                    self.marker = self.song[self.ev_data_pos]
-            elif typ == 4 or typ == 5:
-                if self.ev_data_len >= 3 and self.branch >= 0:
-                    wanted = self.song[self.ev_data_pos + 2]
-                    if (typ == 4 and wanted != self.branch) or \
-                            (typ == 5 and wanted == self.branch):
-                        if self._jump(track):
-                            return True
-        return False
-
-    def _process_tick(self):
-        any_active = False
-        for track in range(self.track_count):
-            if not self.track_active[track]:
-                continue
-            any_active = True
-            if not self.track_delta[track]:
-                self._read_varlen(self.track_pos[track])
-                delta = self._varlen_value
-                self.track_pos[track] = self._varlen_pos
-                self.track_delta[track] = 1
-                if delta:
-                    self.track_wait[track] = delta - 1
-                    continue
-            elif self.track_wait[track] > 0:
-                self.track_wait[track] -= 1
-                continue
-            guard = 0
-            while self.track_active[track] and guard < 64:
-                guard += 1
-                self._read_event(track)
-                if not self.track_active[track]:
-                    break
-                jumped = self._handle_event(track)
-                self.track_delta[track] = 0
-                self.track_wait[track] = 0
-                if jumped:
-                    break
-                self._read_varlen(self.track_pos[track])
-                delta = self._varlen_value
-                self.track_pos[track] = self._varlen_pos
-                self.track_delta[track] = 1
-                if delta:
-                    self.track_wait[track] = delta - 1
-                    break
-        if not any_active and self.music_playing:
-            self.song_finished = True
-            self.music_playing = False
-            if self.loop:
-                self._restart_song()
+    def music_finished(self):
+        """Whether the song has ended; None when no song is loaded (the
+        funeral waits for this, the original's GetMusicMode)."""
+        if not self.tracks:
+            return None
+        return self.song_finished or not self.music_playing

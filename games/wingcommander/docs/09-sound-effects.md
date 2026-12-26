@@ -1,7 +1,7 @@
 # 9. Sound effects
 
-State today: `wcaudio.py` contains the shared FM renderer and the
-36-record effect player. `wcmusic.py` is the separate menu sequencer;
+State today: `wcsfx.py` is the 36-record effect player on top of the
+shared AdLib driver `wcaudio.py`; `wcmusic.py` is the menu sequencer;
 conversion packs the original MIDI, timbre bank and effect records as
 `mus.wc`, `tim.wc` and `sfx.wc` instead of synthesising the five old
 numpy/IMA placeholder sounds. Out-of-flight scenes can play the menu
@@ -140,7 +140,7 @@ the original effect number, source object and priority. The queue is
 capped at four events. `Flight.frame` drains every event, rather than
 only the last one; `Flight._play_sound` applies the original distance
 attenuation, source tag, rapid-fire tag alternation and fly-by note
-override before calling `wcaudio.Player.play_effect`.
+override before calling `wcsfx.EffectPlayer.play_effect`.
 
 The currently wired event mapping is:
 
@@ -173,8 +173,8 @@ implementation fix.
 
 Audio lifetime is phase-owned. `MainGame` closes and drops the menu
 `MusicPlayer` before flight, then pops `wcmusic` and `wcaudio` and runs
-`gc.collect()`. Flight imports only the smaller `wcaudio` core, closes
-its player, and drops it on exit. This is the memory discipline required
+`gc.collect()`. Flight imports `wcsfx` (and with it `wcaudio`) before
+its first turn, closes its player, and drops both on exit. This is the memory discipline required
 by docs/12; the old sampled-file `audio_open_id`/`audio_stop` ownership
 trap is no longer part of this path.
 
@@ -191,9 +191,9 @@ and validation, not a return to sampled placeholders:
 - uninstrumented PC self-play and mission checks pass with the converted
   real assets; focused pygame mixer tests render non-zero PCM for every
   mapped out-of-flight track and the flight-effect path (dummy mixer, not
-  a speaker-listening test); hardware PWM output still needs testing;
+  a speaker-listening test); on the device `tool/sound_check.py` tests
+  speaker, music and effects one after the other;
 - measure the final Thumby memory footprint and exercise module
   unloading between repeated scenes and flights;
 - add the remaining lock, malfunction, menu and cutscene effects when
-  their corresponding game mechanics exist;
-- finish renderer details such as audible key-scale attenuation.
+  their corresponding game mechanics exist.

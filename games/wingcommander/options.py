@@ -133,7 +133,10 @@ def shift_down():
 
 def wanted(i):
     """Action i's button held, its shift requirement met."""
-    return key(i).pressed() and (not SHIFT_REQ[i] or shift_down())
+    required = SHIFT_REQ[i]
+    action = key(i).pressed()
+    shift = shift_down() if required else False
+    return action and (not required or shift)
 
 
 # --- the screen -------------------------------------------------------------
@@ -247,13 +250,17 @@ class SettingsScreen:
         ui.small.centre(fb, b'A B U D L R LB RB MENU', 118, ui.GREY)
         while True:
             display.update()
+            selected = None
             for name, btn in BUTTONS.items():
-                if btn.justPressed():
-                    KEYMAP[self.remap] = name
-                    self.dirty = True
-                    sleep_ms(250)
-                    ui.wait_release()
-                    return
+                pressed = btn.justPressed()
+                if pressed and selected is None:
+                    selected = name
+            if selected is not None:
+                KEYMAP[self.remap] = selected
+                self.dirty = True
+                sleep_ms(250)
+                ui.wait_release()
+                return
 
     # actions -----------------------------------------------------------
     def pick(self):
@@ -309,22 +316,28 @@ class SettingsScreen:
                 self.build()
                 self.draw()
             display.update()
-            if buttonU.justPressed():
+            up = buttonU.justPressed()
+            down = buttonD.justPressed()
+            lb = buttonLB.justPressed()
+            a = buttonA.justPressed()
+            b = buttonB.justPressed()
+            menu = buttonMENU.justPressed()
+            if up:
                 self.sel = (self.sel - 1) % len(self.items)
                 self.dirty = True
-            elif buttonD.justPressed():
+            elif down:
                 self.sel = (self.sel + 1) % len(self.items)
                 self.dirty = True
-            elif buttonLB.justPressed():
+            elif lb:
                 if GATE_LO <= self.sel <= GATE_HI:
                     SHIFT_REQ[self.sel] = 0 if SHIFT_REQ[self.sel] else 1
                     self.dirty = True
                     sleep_ms(200)
-            elif buttonA.justPressed():
+            elif a:
                 self.pick()
                 self.dirty = True
                 sleep_ms(150)
-            elif buttonB.justPressed() or buttonMENU.justPressed():
+            elif b or menu:
                 save_keymaps()
                 return
             if self.closing:

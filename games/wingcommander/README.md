@@ -123,6 +123,9 @@ tool/wc1_convert.py, tool/wc1/   the converter (PC only)
 tool/wc1_inspect.py              looks inside the original files (PC only)
 tool/wc1_selfplay.py             plays a whole sortie through the buttons
 tool/wc1_check.py                flies every mission of every campaign
+tool/wc1_asm.py                  checks the assembler loops (PC only)
+tool/sound_check.py              tests speaker, music, effects (on the device)
+tool/speed_check.py              measures what the speed depends on (device)
 docs/                            developer handbook - start at docs/README.md
 ```
 
@@ -161,7 +164,7 @@ those lines show where.
 
 Data converted before this rework has capital ships that are too
 large for the new frame cache: run `tool/wc1_convert.py` again and
-copy the `assets` folder to the device. The game shows a notice at
+deploy again (`tool/deploy.py` packs the assets into one file). The game shows a notice at
 start if it finds old data.
 
 ## Space dust and stars

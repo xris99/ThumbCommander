@@ -246,6 +246,31 @@ Three facts explain most of it:
    piece from the start and giving every phase buffer back whole
    (12.2 step 3).
 
+**Sound.** `MainGame.release_engine_audio` unloads the engine's sample
+and cutscene players on the device before anything else is claimed (some
+11 KB; this game uses neither). The sound takes some 16 KB for good
+(`wcfm`, `wcout`, their arrays, core 1's stack) and per phase some 14 KB
+for music or 10 KB for effects. These are estimates from the file sizes;
+the lines `WC mem music` and `WC mem effects` give the real figures.
+
+**The title with sound** (device log, 2026-12-26) ended in a `MemoryError`:
+`pop` 147,616, `title` 34,416. Two things had taken its room. Every
+closed player stayed in memory, 9 KB of code each time, because the
+timer's last callbacks still referred to it (10.0). And `titleseq`
+imported `scramble`, 22 KB with its scratch, only to read the letters of
+the intro font; it reads that 2 KB file itself now. The title plays
+without music when less than `TITLE_ROOM` is free, and starts again
+without music if it runs out of memory all the same.
+
+**The first whole run with sound** (device log, 2026-12-26): `pop`
+155,520, `music` 143,104, `title` 65,200, `font` 39,856, `launch` 124,672,
+`flight` 36,144, `effects` 27,344, `landed` 64,016. The cockpit was
+missing: its 12 KB were claimed after the flight's code and found no hole.
+The funeral then died asking for 8,522 bytes with 30,176 free in pieces.
+Since then the display draws into the engine's buffer, which frees 32 KB
+everywhere (6.4), `MainGame.fly` claims the cockpit's buffer first, and a
+song is only loaded when `SCENE_ROOM` is free.
+
 ## 12.2 The memory plan
 
 `MainGame.py` documents and implements it at the top of the file:
