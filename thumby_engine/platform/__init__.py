@@ -36,9 +36,34 @@ IS_THUMBY = not IS_THUMBY_COLOR
 from .constants import get_constants
 PC = get_constants(IS_THUMBY_COLOR)
 
-# Buttons: every target provides a ButtonClass with pressed()/justPressed()
-# (firmware thumbyButton on the devices, the PC emulation on a PC).
-from thumbyButton import ButtonClass
+# Buttons: every target provides a ButtonClass with pressed()/justPressed().
+if IS_THUMBY_COLOR and hasattr(engine_io.A, 'is_pressed'):
+    class ButtonClass:
+        """A button of the ThumbyColor.
+
+        Not the one of the device's lib/thumbyButton.py: that one calls
+        engine.tick() with every pressed(). A tick that is due sends the
+        screen buffer and clears the next one, so a button read while a
+        picture was being drawn, or right after it, threw the picture
+        away: a black or half drawn screen until something was drawn
+        again. Here a read is only a read; the buttons are sampled by the
+        ticks of display.update() and display.poll()."""
+
+        def __init__(self, pin):
+            self.pin = pin
+            self.last = False
+
+        def pressed(self):
+            return self.pin.is_pressed
+
+        def justPressed(self):
+            now = self.pin.is_pressed
+            new = now and not self.last
+            self.last = now
+            return new
+else:
+    # the original Thumby's own module, or the PC emulation
+    from thumbyButton import ButtonClass
 
 # --- Public API (initialized per platform below) ---------------------------
 display = None

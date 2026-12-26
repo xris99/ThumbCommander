@@ -356,9 +356,9 @@ def main():
             pressed['RIGHT'] = True
         elif yw < -2:
             pressed['LEFT'] = True
-        if pt > 2:                 # target below: push the stick forward
+        if pt < -2:                # target below: push the stick forward
             pressed['UP'] = True
-        elif pt < -2:
+        elif pt > 2:
             pressed['DOWN'] = True
         if tgt is not None:
             if rng > 1200:

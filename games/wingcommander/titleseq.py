@@ -124,6 +124,7 @@ import wcmath as M
 import sky
 from struct import unpack_from
 from gc import collect, mem_free
+from utime import ticks_ms, ticks_diff
 
 # title.c:191, :221, :225, :257, :275, :289 - the phase frame counts
 PH_OPEN = 25
@@ -1089,11 +1090,15 @@ def _logo(fb, distance, y):
 # so once it fires the later checks keep seeing it, exactly as the
 # original's checks do). _Update3Space, _Draw3Space and _RenderView
 # come from the renderer pass (main.c).
+_shown = 0              # pictures of this run, for the line in the log
+
+
 def _present():
     """DIBslam()/DIBslamReal(): present one logical frame and re-arm
     the persistent display's 62 ms cinematic deadline."""
-    global _begin
+    global _begin, _shown
     display.cinematic_slam()
+    _shown += 1
     if _begin is not None:
         _begin()                    # the song starts with the picture
         _begin = None
@@ -1746,7 +1751,6 @@ _SIL_PAL = bytearray(512)    # all-zero palette: a drawn pixel reads black
 _ORDER = []              # draw_sorted_objects_to_buffer's depth list
 _sets = {}               # flight.py's self.sets: name -> SpriteSet / 0
 _ship_names = {}         # flight.py's self.ship_names: typ -> set name
-_dirv = None             # the 62 canonical direction frames (init.c)
 _CANNS = {}              # world slot -> the object's _Canned interpreter
 _CACHE = None            # the flight frame cache the menu hands down
 _T = None                # the Types table the menu hands down
@@ -1880,54 +1884,6 @@ def _sset(name):
     return s
 
 
-def _right_shape(ob, dx, dy, dz, em, table):
-    """flight.py right_shape verbatim: get_right_shape -> (frame, flip,
-    screen rotation angle)."""
-    ox, oy, oz = M.to_frame(ob.m, -dx, -dy, -dz)
-    yw, pt = M.spherical(ox, oy, oz)
-    q = _tdiv(pt, 30)
-    rem = pt - q * 30
-    band = q + 3
-    if rem > 15:
-        band = min(band + 1, 6)
-    elif rem < -15:
-        band = max(band - 1, 0)
-    q = _tdiv(yw, 30)
-    rem = yw - q * 30
-    ys = (12 - q) % 12
-    if rem > 15:
-        ys = (ys + 11) % 12
-    elif rem < -15:
-        ys = (ys + 1) % 12
-    if band <= 0:
-        idx = 0
-    elif band >= 6:
-        idx = 61
-    else:
-        idx = band * 12 + ys - 11
-    eux, euy, euz = M.to_frame(ob.m, em[3], em[4], em[5])
-    dv = _dirv
-    b = idx * 6
-    px = eux * dv[b] + euy * dv[b + 1] + euz * dv[b + 2]
-    py = eux * dv[b + 3] + euy * dv[b + 4] + euz * dv[b + 5]
-    # The original's rotation angle (geom.c:1442-1447) is ArcCos of the
-    # eye's up projected against the chosen direction's right and up,
-    # mirrored to 360 - a when px >= 0. Both branches are one value:
-    # -angle_cw mod 360. blit_rs rotates the sprite clockwise by the
-    # angle, exactly as the original's raster (TransformRLEPoint) does,
-    # so the port angle must equal the original's. The frame corrections
-    # are the game's own: +90 on frame 0 (straight ahead), -90 on frame
-    # 36 (straight over - only table 0 has that frame, hence table != 1).
-    ang = (-M.angle_cw(px >> 8, py >> 8)) % 360
-    T = _T
-    frame = T.dir_frame[idx + table * 62]
-    if frame == 0:
-        ang += 90
-    elif frame == 36 and table != 1:
-        ang -= 90
-    return frame, T.dir_flip[idx + table * 62], ang % 360
-
-
 def _draw_object(fb, ob):
     """flight.py:344-457 in the title's space. bk is 0, so the eye is the
     camera and the backward step vanishes (dx / dy / dz are ob - e
@@ -1950,7 +1906,7 @@ def _draw_object(fb, ob):
     if vz * 256 < dist * 0x94 and ob.radius * 3 < dist:
         return
     sx = _CX + FX * vx // vz
-    sy = _cvpy() - FY * vy // vz
+    sy = _cvpy() + FY * vy // vz         # y points down, as in geom.c
     ob.sx = sx
     ob.sy = sy
     ob.dist = dist
@@ -1961,16 +1917,18 @@ def _draw_object(fb, ob):
     ang = 0
     if c >= W.C_SHIP:
         name = _ship_set_name(typ)
-        frame, flip, ang = _right_shape(
-            ob, dx, dy, dz, em, 2 if typ == 21 else 0)
+        frame, flip, ang = M.right_shape(
+            _T, ob.m, dx, dy, dz, em, 2 if typ == 21 else 0)
     elif c == W.C_MISSILE:
         name = 'ms.wcs'
-        frame, flip, ang = _right_shape(ob, dx, dy, dz, em, 1)
+        frame, flip, ang = M.right_shape(_T, ob.m, dx, dy, dz, em, 1)
     elif c == W.C_PROJECTILE:
         name = _BOLT_SET.get(typ, 'fx06.wcs')
     elif c == W.C_EXPLOSION:
         name = _EXPL_SET[min(3, typ - W.OT_EXPLOSION0)]
-        frame = ob.counter >> 1
+        frame = ob.turns
+    elif c == W.C_DEBRIS:
+        name, frame, flip = W.debris_shape(ob)
     elif c == W.C_ASTEROID:
         name = 'fx16.wcs' if typ & 1 == 0 else 'fx17.wcs'
         frame = ((w.tick >> 1) + ob.counter) % 13
@@ -2129,24 +2087,8 @@ def _title_world():
     lists survive the rebuild like the original's screenX and distance
     arrays survive the reset. world.py:144-158's direction frames
     (initialize_direction_view_frames, init.c) are built once here."""
-    global w, _T, _CACHE, _dirv
-    if _dirv is None:
-        d = array('h', [0] * (62 * 6))
-        tmp = [0] * 9
-        for idx in range(62):
-            if idx == 0:
-                yw = 0; pt = 90
-            elif idx == 61:
-                yw = 0; pt = -90
-            else:
-                yw = ((idx - 1) % 12) * 30
-                pt = 60 - ((idx - 1) // 12) * 30
-            M.identity(tmp)
-            M.yaw(tmp, yw)
-            M.pitch(tmp, pt)
-            for k in range(6):
-                d[idx * 6 + k] = min(32767, tmp[k])
-        _dirv = d
+    global w, _T, _CACHE
+    M.view_dirs()                        # init.c, shared with the flight
     _mem('preworld')
     # The world rides the pilot tables read at start-up: parsing a
     # second copy of ai.wc here was some of the room the floor
@@ -2276,7 +2218,7 @@ def title(T, cache, txt, ai=None, begin=None):
     draws follows in MainGame.main_menu (ui.gfx_menu, docs/06 6.2). The
     asset names are the converter's outputs: ti0 the logo, ti0geo its
     bounds, ti1 the font, ti1wd its widths."""
-    global _T, _CACHE, _AI, hold, _TXT, _begin
+    global _T, _CACHE, _AI, hold, _TXT, _begin, _shown
     if not (D.exists('ti0.wcs') and D.exists('ti0geo.wc') and
             D.exists('ti1.wcs') and D.exists('ti1wd.wc')):
         return None
@@ -2304,9 +2246,13 @@ def title(T, cache, txt, ai=None, begin=None):
     # once; there is no repeated update() while waiting. The menu sets its
     # own 20 Hz rate when it starts.
     fb = display.buffer
+    _shown = 0
+    t = ticks_ms()
     _cinematic(fb)                       # False when the player skips;
                                          # MainGame's menu follows either
                                          # way, title.c:301-319
+    t = ticks_diff(ticks_ms(), t)
+    print('WC title', _shown, 'pictures in', t, 'ms, due', _shown * 62)
     hold = False                         # the harness lets the pilot run
                                          # again: the menu is outside this
                                          # module now, not its own loop

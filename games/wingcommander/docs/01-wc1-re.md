@@ -79,7 +79,7 @@ ahead.
 | **spc.c** | object simulation: movement, rotation, collisions, housekeeping | `world.py` |
 | **ship.c** | damage, shields, explosions, shock waves, weapons | `world.py` |
 | **mission.c** | action spheres, waves, ship setup, formations | `world.py` |
-| **geom.c**, **mathfp.c** | fixed-point vectors and angles, `get_right_shape` (which sprite view to draw) | `wcmath.py`, `flight.py` |
+| **geom.c**, **mathfp.c** | fixed-point vectors and angles, `get_right_shape` (which sprite view to draw) | `wcmath.py` |
 | **brains.c**, **smart.c**, **fl.c** | pilot AI: mission behaviours, the nine combat events, manoeuvre tables and scripts | `ai.py` |
 | **logic.c** (first half) | mission-type logic per ship, resource lists | `ai.py`, `world.py` |
 | **gameflow.c** | `PostMission`, `UpdateSeries`, scoring | `campaign.py` |

@@ -60,6 +60,7 @@ class ColorDisplay:
         # whether the engine's buffer holds a picture not yet sent
         self._ready = False
         self._front = None          # see use_engine_buffer()
+        self._begun = 0             # when fill() cleared for a new picture
         if font is not None:
             self.setFont(*font)
         if fps:
@@ -86,6 +87,9 @@ class ColorDisplay:
     def fill(self, color):
         """Fill screen with color"""
         self.internal_fb.fill(color)
+        # a new picture begins: poll() keeps the old one on the screen
+        # until update() says that this one is done
+        self._begun = ticks_ms() | 1
     
     def setPixel(self, x, y, color):
         """Set a single pixel"""
@@ -238,6 +242,7 @@ class ColorDisplay:
         Cinematic frames bypass the engine FPS limiter; their scene owns
         the deadline and calls cinematic_wait() after this one blit.
         """
+        self._begun = 0
         if self._front is not None:
             # the picture is in the engine's buffer already: send it
             if not cinematic:
@@ -260,6 +265,10 @@ class ColorDisplay:
         sends the engine's buffer: when no new picture is waiting there,
         give it the last one again, or the screen would go black."""
         if self._front is not None:
+            # just cleared for the next scene: not black in between
+            # (but never more than a moment, the buttons need the tick)
+            if self._begun and ticks_diff(ticks_ms(), self._begun) < 400:
+                return False
             ticked = tick()
             if ticked:
                 self.buffer[:] = self._front

@@ -156,23 +156,7 @@ class Flight:
         self.ckbuf = ckbuf
         self.p = [0] * 12               # blit parameters
         self.order = []
-        # canonical view frames of the 62 directions (init.c
-        # initialize_direction_view_frames): right and up vectors
-        self.dirv = array('h', [0] * (62 * 6))
-        tmp = [0] * 9
-        for idx in range(62):
-            if idx == 0:
-                yw = 0; pt = 90
-            elif idx == 61:
-                yw = 0; pt = -90
-            else:
-                yw = ((idx - 1) % 12) * 30
-                pt = 60 - ((idx - 1) // 12) * 30
-            M.identity(tmp)
-            M.yaw(tmp, yw)
-            M.pitch(tmp, pt)
-            for k in range(6):
-                self.dirv[idx * 6 + k] = min(32767, tmp[k])
+        M.view_dirs()                   # made once, before the pictures come
         self.cockpit = None
         self.load_cockpit()
         # The pilot's hand on the stick (pil03.wcs). Its buffers are
@@ -450,44 +434,6 @@ class Flight:
         return s
 
     # --- view ---------------------------------------------------------------------
-    def right_shape(self, ob, dx, dy, dz, em, table):
-        """get_right_shape -> (frame, flip, clockwise angle)."""
-        ox, oy, oz = M.to_frame(ob.m, -dx, -dy, -dz)
-        yw, pt = M.spherical(ox, oy, oz)
-        q = tdiv(pt, 30)
-        rem = pt - q * 30
-        band = q + 3
-        if rem > 15:
-            band = min(band + 1, 6)
-        elif rem < -15:
-            band = max(band - 1, 0)
-        q = tdiv(yw, 30)
-        rem = yw - q * 30
-        ys = (12 - q) % 12
-        if rem > 15:
-            ys = (ys + 11) % 12
-        elif rem < -15:
-            ys = (ys + 1) % 12
-        if band <= 0:
-            idx = 0
-        elif band >= 6:
-            idx = 61
-        else:
-            idx = band * 12 + ys - 11
-        eux, euy, euz = M.to_frame(ob.m, em[3], em[4], em[5])
-        dv = self.dirv
-        b = idx * 6
-        px = eux * dv[b] + euy * dv[b + 1] + euz * dv[b + 2]
-        py = eux * dv[b + 3] + euy * dv[b + 4] + euz * dv[b + 5]
-        ang = M.angle_cw(px >> 8, py >> 8)
-        T = self.T
-        frame = T.dir_frame[idx + table * 62]
-        if frame == 0:
-            ang -= 90
-        elif frame == 36 and table != 1:
-            ang += 90
-        return frame, T.dir_flip[idx + table * 62], ang % 360
-
     def set_view(self, f):
         """Show the world f/256 of the way from the turn before the last
         one to the last one (f = 256: the last turn itself).
@@ -537,7 +483,7 @@ class Flight:
         if vz * 256 < dist * 0x94 and ob.radius * 3 < dist:
             return
         sx = self.cx + FX * vx // vz
-        sy = self.cy - FY * vy // vz
+        sy = self.cy + FY * vy // vz     # y points down
         ob.sx = sx
         ob.sy = sy
         ob.dist = dist
@@ -548,16 +494,19 @@ class Flight:
         ang = 0
         if c >= W.C_SHIP:
             name = self.ship_set_name(typ)
-            frame, flip, ang = self.right_shape(
-                ob, dx, dy, dz, em, 2 if typ == 21 else 0)
+            frame, flip, ang = M.right_shape(
+                self.T, ob.m, dx, dy, dz, em, 2 if typ == 21 else 0)
         elif c == W.C_MISSILE:
             name = 'ms.wcs'
-            frame, flip, ang = self.right_shape(ob, dx, dy, dz, em, 1)
+            frame, flip, ang = M.right_shape(
+                self.T, ob.m, dx, dy, dz, em, 1)
         elif c == W.C_PROJECTILE:
             name = _BOLT_SET.get(typ, 'fx06.wcs')
         elif c == W.C_EXPLOSION:
             name = _EXPL_SET[min(3, typ - W.OT_EXPLOSION0)]
-            frame = ob.counter >> 1
+            frame = ob.turns
+        elif c == W.C_DEBRIS:
+            name, frame, flip = W.debris_shape(ob)
         elif c == W.C_ASTEROID:
             name = 'fx16.wcs' if typ & 1 == 0 else 'fx17.wcs'
             frame = ((self.w.tick >> 1) + ob.counter) % 13
@@ -578,31 +527,32 @@ class Flight:
             dd = 1
         sset = self.sset(name)
         slot = -1
-        if sset:
-            slot = self.cache.get(sset, frame)
-        fb = self.fb
-        if slot < 0:
-            if ob.vis:
-                display.setPixel(sx, sy, GREY)
-            return
-        cache = self.cache
-        res = cache.res[slot]
-        # 16.16 screen scale of the stored frame
-        s16 = ((ob.scale * 40 << 8) // (dd * res)) << 8
-        cap = (32 * 64 << 16) // res
-        if s16 > cap:
-            s16 = cap
-        w = cache.w[slot]
-        h = cache.h[slot]
-        hx = cache.hx[slot]
-        hy = cache.hy[slot]
+        w = h = s16 = 0
+        if sset and frame < sset.n:
+            w = sset.table[frame * 8 + 4]
+            h = sset.table[frame * 8 + 5]
+            res = sset.res
+            # 16.16 screen scale of the stored frame
+            s16 = ((ob.scale * 40 << 8) // (dd * res)) << 8
+            cap = (32 * 64 << 16) // res
+            if s16 > cap:
+                s16 = cap
         if (max(w, h) * s16) >> 16 < 2 or s16 < 2048:
-            # too far to resolve: a point of light
+            # too far to resolve: a point of light, nothing to load
             if ob.vis:
                 col = WHITE if c == W.C_PROJECTILE or c == W.C_EXPLOSION \
                     else GREY
                 display.setPixel(sx, sy, col)
             return
+        cache = self.cache
+        slot = cache.get(sset, frame)
+        fb = self.fb
+        if slot < 0:
+            if ob.vis:
+                display.setPixel(sx, sy, GREY)
+            return
+        hx = cache.hx[slot]
+        hy = cache.hy[slot]
         ex = max(hx, w - hx)
         ey = max(hy, h - hy)
         rad = ((M.mag(ex, ey, 0) * s16) >> 16) + 2
@@ -697,7 +647,7 @@ class Flight:
             if pl == 0:
                 pl = 1
             x = cx + (lx * ang * rx) // (pl * 180)
-            y = cy - (ly * ang * ry) // (pl * 180)
+            y = cy + (ly * ang * ry) // (pl * 180)
             if c == W.C_MISSILE:
                 col = YELLOW
             elif i == p.target and (w.tick & 2):
@@ -741,7 +691,7 @@ class Flight:
                                     (y - self.ey) >> 8, (z - self.ez) >> 8)
             if lz > 0:
                 sx = cx + FX * lx // lz
-                sy = cy - FY * ly // lz
+                sy = cy + FY * ly // lz
                 if self.vx0 + 2 <= sx < self.vx1 - 2 and \
                         self.vy0 + 2 <= sy < self.vy1 - 2:
                     display.drawLine(sx - 2, sy, sx + 2, sy, WHITE)
@@ -1068,10 +1018,10 @@ class Flight:
             self.b_held = 0
             self.b_combo = False
             inv = -1 if self.opts.get('invert', 0) else 1
-            if up:
-                want_p = -f[D.T_PITCH][t] * inv
-            if dn:
+            if up:                      # stick forward: the nose drops
                 want_p = f[D.T_PITCH][t] * inv
+            if dn:
+                want_p = -f[D.T_PITCH][t] * inv
             if lf:
                 want_y = f[D.T_YAW][t]
             if rt:

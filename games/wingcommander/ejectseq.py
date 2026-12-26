@@ -65,7 +65,6 @@
 
 import world as W
 from math import acos
-from array import array
 from gc import collect
 from thumby_engine.platform import display
 import ui
@@ -140,8 +139,8 @@ TURN_MS = 100
 
 # --- the flight, mirrored -------------------------------------------------
 # The chase's projection is flight.py's own: _draw_obj below mirrors
-# flight.py:344-457, _right_shape mirrors flight.py:276-312, _dirv
-# mirrors world.py:144-158. The flight's constants and its truncating
+# flight.py's draw_object, the view of the ship comes from
+# wcmath.right_shape, the same for all. The flight's constants and its truncating
 # divide stand here so the ejection never lands the flight module
 # again. The numbers are flight.py's: FX and FY at flight.py:50-51,
 # the colours :53-54, the explosion sets :65, tdiv :110-112.
@@ -189,6 +188,7 @@ class _Ob:
         self.special = 0
         self.counter = 0
         self.af = 0
+        self.turns = 0                # the explosion's frame, W.animate
         self.vis = False              # the projection's visibility flag,
         # like world.py:172 (the renderer fills it)
 
@@ -321,86 +321,7 @@ def _roll_target(em, pm):
 # --- the chase's projection (transform_objects_to_your_view + the
 # flight's verified draw_object, spc.c / geom.c:1227) -------------------------
 
-_DIRV_N = 62
-
-
-def _dirv():
-    """The direction-view bases of init.c's initialize_direction_view_frames
-    as world.py:144-158 built them: the 62 shape directions (12 yaw
-    sectors x 5 pitch bands between them, plus straight up and straight
-    down) as (right, up) pairs in the direction's own frame, clamped to
-    the signed range of the 'h' array."""
-    dv = array('h', [0] * (_DIRV_N * 6))
-    tmp = [0] * 9
-    for idx in range(_DIRV_N):
-        if idx == 0:
-            yw = 0; pt = 90
-        elif idx == 61:
-            yw = 0; pt = -90
-        else:
-            yw = ((idx - 1) % 12) * 30
-            pt = 60 - ((idx - 1) // 12) * 30
-        M.identity(tmp)
-        M.yaw(tmp, yw)
-        M.pitch(tmp, pt)
-        for k in range(6):
-            dv[idx * 6 + k] = min(32767, tmp[k])
-    return dv
-
-
-def _right_shape(T, dv, ob, dx, dy, dz, em, table):
-    """get_right_shape (geom.c:1382-1466) exactly as flight.py's
-    right_shape ports it: the frame and flip from the direction table,
-    and the original's screen rotation angle of the eye's up against the
-    chosen direction's own up. The dying ship is a player fighter, so
-    the chase always calls this with the player's table 0."""
-    ox, oy, oz = M.to_frame(ob.m, -dx, -dy, -dz)
-    yw, pt = M.spherical(ox, oy, oz)
-    q = _tdiv(pt, 30)
-    rem = pt - q * 30
-    band = q + 3
-    if rem > 15:
-        band = min(band + 1, 6)
-    elif rem < -15:
-        band = max(band - 1, 0)
-    q = _tdiv(yw, 30)
-    rem = yw - q * 30
-    ys = (12 - q) % 12
-    if rem > 15:
-        ys = (ys + 11) % 12
-    elif rem < -15:
-        ys = (ys + 1) % 12
-    if band <= 0:
-        idx = 0
-    elif band >= 6:
-        idx = 61
-    else:
-        idx = band * 12 + ys - 11
-    # the eye's up in the object's frame, dotted against the direction's
-    # right and up (flight.py:300-304)
-    eux, euy, euz = M.to_frame(ob.m, em[3], em[4], em[5])
-    b = idx * 6
-    px = eux * dv[b] + euy * dv[b + 1] + euz * dv[b + 2]
-    py = eux * dv[b + 3] + euy * dv[b + 4] + euz * dv[b + 5]
-    # The original's rotation angle (geom.c:1442-1447) is ArcCos of the
-    # eye's up projected against the chosen direction's right and up,
-    # mirrored to 360 - a when px >= 0. Both branches are one value:
-    # -angle_cw mod 360. blit_rs rotates the sprite clockwise by the
-    # angle, exactly as the original's raster (TransformRLEPoint) does,
-    # so the port angle must equal the original's. The frame corrections
-    # are the game's own: +90 on frame 0 (straight ahead), -90 on frame
-    # 36 (straight over - only table 0 has that frame, hence table != 1).
-    ang = (-M.angle_cw(px >> 8, py >> 8)) % 360
-    frame = T.dir_frame[idx + table * 62]
-    if frame == 0:
-        ang += 90
-    elif frame == 36 and table != 1:
-        ang -= 90
-    return frame, T.dir_flip[idx + table * 62], ang % 360
-
-
-_P13 = [0] * 12               # the blit parameter block (flight.py:99)
-
+_P13 = [0] * 12               # the blit parameter block
 
 _SETS = {}
 
@@ -419,7 +340,7 @@ def _sset(name):
     return s
 
 
-def _draw_obj(fb, pal, cache, em, eye, ob, T, dv, pss, S):
+def _draw_obj(fb, pal, cache, em, eye, ob, T, pss, S):
     """Project and draw one chase object exactly as flight.py:344-457 -
     the port's verified mirror of transform_objects_to_your_view
     (geom.c:1227) - run with the eye at its true position: the cutscene
@@ -448,7 +369,7 @@ def _draw_obj(fb, pal, cache, em, eye, ob, T, dv, pss, S):
     if vz * 256 < dist * 0x94 and ob.radius * 3 < dist:
         return                        # flight.py:358-361
     sx = 64 + FX * vx // vz        # flight.py:362-363 at the picture's
-    sy = 64 - FY * vy // vz        # centre (no cockpit: 0..128, 16..112)
+    sy = 64 + FY * vy // vz        # centre (no cockpit: 0..128, 16..112)
     c = ob.cls
     typ = ob.typ
     frame = 0
@@ -457,10 +378,10 @@ def _draw_obj(fb, pal, cache, em, eye, ob, T, dv, pss, S):
     sset = None
     if c == W.C_EXPLOSION:            # flight.py:381-383
         sset = _sset(_EXPL_SET[min(3, typ - W.OT_EXPLOSION0)])
-        frame = ob.counter >> 1       # the original's animate_object step
+        frame = ob.turns              # W.animate, animate_shape's step
     elif c >= W.C_SHIP:               # flight.py:372-375, table 0: the
         sset = _sset('sh%02d.wcs' % typ)    # dying ship is a player fighter
-        frame, flip, ang = _right_shape(T, dv, ob, dx, dy, dz, em, 0)
+        frame, flip, ang = M.right_shape(T, ob.m, dx, dy, dz, em, 0)
     elif c == W.C_DEBRIS:             # the pilot: the original's DEBRIS
         sset = pss                    # branch (geom.c:1339-1341) skips
         frame = ob.af % pss.n         # get_right_shape, so the pilot is
@@ -764,7 +685,7 @@ def _chase(ship, world, T, pal, cache, pss):
     objects = [pil, sh]
     expl = None
     try:
-        dv = _dirv()
+        M.view_dirs()                 # the flight has made them already
     except MemoryError:
         return False                # no hole for the direction bases
         # (the 1,488-byte ask that died in the device log 2026-11-27):
@@ -784,10 +705,9 @@ def _chase(ship, world, T, pal, cache, pss):
         M.fix(pil.m)                  # fix_objects_ijk (:655)
 
         # Update_3Space's upkeep, the chase's three objects only
-        if expl is not None:          # spc.c:1162-1166 (explosion aging;
-            expl.counter += 1         # the port's own numbers, the
-            if expl.counter >= W.EXPLOSION_TURNS[expl.typ - W.OT_EXPLOSION0]:
-                objects.remove(expl)  # original removes the object
+        if expl is not None:          # animate_shape (spc.c)
+            if not W.animate(expl):
+                objects.remove(expl)
                 expl = None
         if pil.counter > 0:           # house_keep_objects (:885-888)
             pil.counter -= 1          # debris counts down to -1
@@ -858,7 +778,7 @@ def _chase(ship, world, T, pal, cache, pss):
         order.sort()
         k = len(order) - 1
         while k >= 0:
-            _draw_obj(fb, pal, cache, eye.m, eye, order[k][2], T, dv,
+            _draw_obj(fb, pal, cache, eye.m, eye, order[k][2], T,
                       pss, S)
             k -= 1
         # dump_buffer_to_screen (:168) only updates the picture. The
@@ -895,7 +815,7 @@ def _chase(ship, world, T, pal, cache, pss):
             # the original's scale (:1354): 256 x the ship's own scale
             expl.counter = 0
             objects.append(expl)      # the frame animation is the
-        # flight's own, fx02 blooming then fading over 12 passes
+        # flight's own, fx02 swelling and fading over 20 passes
         frame += 1                    # :175
         # This loop has no explicit PumpWindowMessages in the original;
         # sample at its flag checkpoint so the PC can deliver a cut

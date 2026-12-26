@@ -493,8 +493,8 @@ then chases a point 700 m behind for the fly-by; mode 4 starts on
 pass 151 and the scripted view switches off with the script's -1
 entry), `spc.c`'s camera cases 10, 11 and 4, and the pilot and the
 dying fighter drawn through the flight's own projection - the culls
-follow `geom.c:1240-1299`'s order, `right_shape` mirroring `flight.py`,
-`dirv` `world.py`, so the tumbling pilot, the receding ship and its
+follow `geom.c:1240-1299`'s order, the view comes from
+`wcmath.right_shape`, so the tumbling pilot, the receding ship and its
 fireball come out as the flight renders them, depth-sorted far to
 near (`flight.py:468-484`). The deviations are noted in the `_chase`
 header: the live simulation stands still while the chase runs on
@@ -514,8 +514,8 @@ and the explosion sound (`ship.c:1373-1434`) are not ported, and a
 dying fighter shows exactly the one fireball `ship.c:1325-1360`
 builds (`spc.c:955-956`'s extra onboard explosions belong to
 capitals only); when the ship's counter runs out the original makes
-debris chunks (`spc.c:968-969`) and the port simply drops the ship
-from the scene.
+debris chunks (`spc.c:968-969`); this scene simply drops the ship
+(the flight and the title have them, `World.wreckage`).
 
 The fly-off's phase A (`launch.c:200-288`) is ported in `launchseq`
 as `_approach`: 100 pictures at 62 ms on the same `view.c`/`spc.c`
@@ -593,6 +593,11 @@ from `MainGame.main_menu`, stands outside. The Origin FX opening
 before the cinematic (`MainGame.py:806-808`); `Game.title` follows,
 `main()` then opens `Game.main_menu` - the one graphics menu - and
 goes into a campaign when one is picked (`:810-813`).
+
+What there is to see: three Dralthi come at the camera, chased by a
+Hornet. Its shots hit the last one, which explodes in picture 53, 3.3
+seconds in, and fills the screen; the other two pass left and right, then
+the Hornet passes above, and the logo comes up from picture 135.
 
 The frame counts are the original's: 25 opening frames (`:191`), 110
 of plain flight (`:221`), 100 of the logo zoom with the distance
@@ -758,6 +763,18 @@ simulation of that engine. `display.use_engine_buffer()`
 into the engine's buffer, and `poll()` copies the picture just sent back
 into the new one. The screen can no longer go black by itself, a picture
 is shown one frame earlier, and 32 KB are free.
+
+**Buttons.** `pressed()` of the device's own `lib/thumbyButton.py` calls
+`engine.tick()`. A tick that is due sends the buffer, swaps and clears, so
+a button read during or right after drawing threw the picture away. The
+conversations, the kill board and the pages draw once and then wait for a
+button: they stayed black, or showed only what was drawn after the read,
+until the next key press. In a simulation half of the pictures of a
+briefing were black. `thumby_engine/platform/__init__.py` has its own
+`ButtonClass` for the ThumbyColor that only reads. The rule: nothing but
+`display.update()`, `poll()` and `cinematic_slam()` may tick the engine.
+`display.fill()` also marks a new picture as begun: `poll()` keeps the old
+one on the screen until `update()` says the new one is complete.
 
 **Clock.** `cinematic_slam()` keeps the 62 ms clock on the device: after a
 picture that came late, the next ones follow sooner until the scene is on

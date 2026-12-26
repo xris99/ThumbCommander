@@ -79,7 +79,7 @@ ship records that exist *there*.
 |---|---|
 | Game turn | 1/10 s by the clock (`flight.TURN_MS`, option "Speed"), independent of the picture rate - see 4.4.1 |
 | Position | integers with 8 fractional bits (24.8), three per object |
-| Axes | left-handed: x right, y up, z forward |
+| Axes | x right, **y down**, z forward: a positive y is the lower half of the picture. What the original names "up" points to a ship's belly |
 | Orientation | a 3x3 matrix of ints with 14 fractional bits; rows = right, up, forward |
 | Angles | whole degrees; the sine table is indexed by degree |
 | Rotation | applied as pitch, yaw, roll steps in degrees per turn (`rotate_object`) |
@@ -226,8 +226,17 @@ friend-or-foe picks the nearest ship of the other side by itself.
    computer, the ejection seat and so on, and can wound the pilot
    (`pilot_hit`, four hits kill);
 4. a ship whose core is gone starts dying (`SM_DYING`), tumbles, then
-   `explode` spawns explosion and debris objects, a shock wave that
-   damages neighbours, and scores the kill (`score_for_kill`).
+   `explode` spawns the explosion, a shock wave that damages neighbours,
+   and scores the kill (`score_for_kill`). Eight turns later the wreck
+   goes and seven pieces of it tumble on for 40 turns (`wreckage` =
+   `Create_explosion_debris`; its eight specks of dust are left out).
+   When all object slots are taken, a shot replaces a piece of wreckage.
+
+**Explosions** (`animate`, `EXPLOSION_ANIM` = `animate_shape`, `spc.c`,
+with the tables of `objdata.c`): one entry a turn, either the next frame
+or "grow by 6/64". The fireball of a fighter starts at the scale of the
+ship (`ShipExplosion`: type scale x ship scale / 256) and swells to three
+and a half times that in 20 turns.
 
 Shields recharge over time (`replenish_shields`); armour does not.
 
@@ -301,7 +310,13 @@ side.
   direction to one of 37 stored views plus a mirror flag.
 - **Sprite size**: `type scale * 160 / (distance - radius)`; the
   sprite is also rotated by the roll difference between ship and
-  camera. `wcgfx.blit_rs` is the rotate-and-scale blitter (viper).
+  camera. There is one copy of it, `wcmath.right_shape`, for the flight,
+  the title and the ejection. It only fits a screen whose y grows
+  downwards like the world's: until December 2026 the port drew y
+  upwards, which showed the belly of a ship seen from above and turned
+  its nose the wrong way, the more the further it was from the middle of
+  the picture. `tool/wc1_check.py` measures it: the share of sprites that
+  point where the ship is heading. `wcgfx.blit_rs` is the rotate-and-scale blitter (viper).
 - The cockpit is a 128x96 indexed overlay with a see-through window;
   radar, shield / armour display, target display and the text line are
   drawn on top. Speeds, energy, fuel and missile count moved from the

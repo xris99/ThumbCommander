@@ -71,7 +71,7 @@ class Sky:
     def _star_on_screen(self, i, m):
         """A random direction inside the view of matrix m."""
         sx = randint(self.vx0, self.vx1 - 1) - self.cx
-        sy = self.cy - randint(self.vy0, self.vy1 - 1)
+        sy = randint(self.vy0, self.vy1 - 1) - self.cy
         a = (sx << 14) // self.fx
         b = (sy << 14) // self.fy
         x = (a * m[0] + b * m[3]) // 16384 + m[6]
@@ -203,7 +203,7 @@ class Sky:
                     soff[i] = 1
                 continue
             sx = cx + fx * ((x * m0 + y * m1 + z * m2) >> 14) // vz
-            sy = cy - fy * ((x * m3 + y * m4 + z * m5) >> 14) // vz
+            sy = cy + fy * ((x * m3 + y * m4 + z * m5) >> 14) // vz
             if x0 <= sx < x1 and y0 <= sy < y1:
                 soff[i] = 0
                 c = sc[i]
@@ -244,7 +244,7 @@ class Sky:
             if lz < 12:
                 continue
             sx = cx + fx * lx // lz
-            sy = cy - fy * ly // lz
+            sy = cy + fy * ly // lz
             if sx < x0 or sx >= x1 or sy < y0 or sy >= y1:
                 continue
             if lz < 180:
@@ -256,7 +256,13 @@ class Sky:
             tz = lz + hz
             if tz > 12:
                 tx = cx + fx * (lx + hx) // tz
-                ty = cy - fy * (ly + hy) // tz
+                ty = cy + fy * (ly + hy) // tz
+                # the tail ends at the edge of the view: what is outside
+                # is not drawn over by every scene
+                if ty < y0 or ty >= y1:
+                    k = y0 if ty < y0 else y1 - 1
+                    tx = sx + (tx - sx) * (k - sy) // (ty - sy)
+                    ty = k
                 if tx != sx or ty != sy:
                     line(tx, ty, sx, sy, DGREY if col != DGREY else DDGREY)
             if lz < 110:

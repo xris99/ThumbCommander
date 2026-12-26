@@ -64,6 +64,54 @@ def guard_lite(W):
     W.Lite.__setattr__ = guarded
 
 
+def check_headings(M, T):
+    """Does the picture of a ship point where the ship is heading? The eye
+    and the ship get random attitudes; the nose of the stored view that
+    right_shape picks, turned as it says, must lie where the projected
+    nose lies on the screen. Views are 30 degrees apart, so some 20
+    degrees off is as good as it gets. Returns the share within 30."""
+    from math import atan2, cos, degrees, hypot, radians, sin
+    rnd = random.Random(1)
+    dirs = M.view_dirs()
+    near = n = 0
+    for _ in range(4000):
+        m = [0] * 9
+        em = [0] * 9
+        for q in (m, em):
+            M.identity(q)
+            M.yaw(q, rnd.randrange(360))
+            M.pitch(q, rnd.randint(-90, 90))
+            M.roll(q, rnd.randrange(360))
+            M.fix(q)
+        v = (rnd.randint(-600, 600), rnd.randint(-500, 500),
+             rnd.randint(400, 1500))
+        d = [sum(v[r] * em[r * 3 + i] for r in range(3)) >> 14
+             for i in range(3)]
+        f, flip, a = M.right_shape(T, m, d[0], d[1], d[2], em, 0)
+        # the nose in the stored view, from the table's own direction
+        if f == 0 or f == 36:
+            nx, ny = -1.0, 0.0
+        else:
+            i = [k for k in range(62) if T.dir_frame[k] == f and
+                 T.dir_flip[k] == flip][0] * 6
+            nx = -dirs[i + 2] / 16384
+            ny = dirs[i + 5] / 16384
+        c = cos(radians(a))
+        s = sin(radians(a))
+        # the nose on the screen, y down
+        p = [v[r] + 100 * sum(m[6 + i] * em[r * 3 + i]
+                              for i in range(3)) / 2 ** 28 for r in range(3)]
+        tx = p[0] / p[2] - v[0] / v[2]
+        ty = p[1] / p[2] - v[1] / v[2]
+        if hypot(tx, ty) * v[2] < 45 or hypot(nx, ny) < 0.3:
+            continue                    # end on: no direction to see
+        e = degrees(atan2(nx * s + ny * c, nx * c - ny * s) - atan2(ty, tx))
+        n += 1
+        if abs((e + 180) % 360 - 180) < 30:
+            near += 1
+    return near / n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--campaign', type=int, default=-1)
@@ -176,6 +224,24 @@ def main():
                     failed += 1
                     print('FAIL', tag)
                     traceback.print_exc()
+    share = check_headings(M, T)
+    print('sprites that point where the ship is heading: %.1f %%' %
+          (share * 100))
+    if share < 0.98:
+        failed += 1
+    # the ejection with its chase, which needs a flight's world
+    try:
+        from thumby_engine.platform import display
+        import ejectseq
+        type(display).cinematic_slam = lambda self: None
+        fl = flight.Flight(T, A, fonts, pal, campaign.State(A),
+                           D.Mission(0, 1, 0), {'cockpit': 1})
+        ejectseq.eject(fl.w.o[0].typ, fl.w, T, pal, fl.cache)
+        print('ejection: ok')
+    except Exception:                   # noqa: BLE001
+        import traceback
+        failed += 1
+        traceback.print_exc()
     names = sorted(T.names[t].decode('latin1') for t in types_seen)
     print('%d missions flown, %d failed; flight results %s' % (
         flown, failed, results))

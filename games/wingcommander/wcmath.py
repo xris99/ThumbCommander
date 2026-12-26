@@ -1,7 +1,9 @@
 # wcmath.py - integer vector math for the Wing Commander flight model.
 #
 # Conventions are the ones of the original game (wc1-re src/geom.c):
-#   * a left-handed frame: x right, y up, z forward;
+#   * x right, y DOWN, z forward - a positive screen y is the lower half
+#     of the picture (geom.c transform_objects_to_your_view). The row the
+#     original calls "up" therefore points to the ship's belly;
 #   * angles are whole degrees;
 #   * positions and velocities are 24.8 fixed point world units;
 #   * an orientation is three unit vectors (right, up, forward). They are
@@ -85,7 +87,7 @@ def unturn256(m, p, y, r):
 
 
 def pitch(m, deg):
-    """alter_pitch: positive raises the nose."""
+    """alter_pitch: positive lowers the nose (y points down)."""
     _rot(m, U, F, deg)
 
 
@@ -153,8 +155,9 @@ def to_frame(m, x, y, z):
 
 def spherical(x, y, z):
     """rectangular_to_spherical -> (yaw, pitch) in degrees. yaw is
-    positive to the right, pitch is negative above the horizon (the
-    original computes acos(y / r) - 90)."""
+    positive to the right, pitch is positive above the horizon and
+    negative below it (y points down; the original computes
+    acos(y / r) - 90)."""
     planar = sqrt(x * 1.0 * x + z * 1.0 * z)
     if planar == 0 and y == 0:
         return 0, 0
@@ -175,3 +178,66 @@ def wrap(deg):
     if deg > 180:
         deg -= 360
     return deg
+
+
+# --- which stored view of a ship to draw ------------------------------------
+_dirs = None        # right and up row of the 62 view directions, 14 bits
+
+
+def view_dirs():
+    """initialize_direction_view_frames (init.c): 12 yaw sectors in 5
+    pitch bands, straight above and straight below."""
+    global _dirs
+    if _dirs is None:
+        d = array('h', [0] * 372)
+        m = [0] * 9
+        for i in range(62):
+            identity(m)
+            if i == 0:
+                pitch(m, 90)
+            elif i == 61:
+                pitch(m, -90)
+            else:
+                yaw(m, (i - 1) % 12 * 30)
+                pitch(m, 60 - (i - 1) // 12 * 30)
+            for k in range(6):
+                d[i * 6 + k] = m[k]
+        _dirs = d
+    return _dirs
+
+
+def right_shape(T, m, dx, dy, dz, em, table):
+    """get_right_shape (geom.c): what an eye with the matrix em sees of an
+    object with the matrix m that lies at (dx, dy, dz) from it. Returns
+    (frame, flip, angle): the stored view, 1 = mirrored / 2 = upside down,
+    and the degrees to turn the picture clockwise.
+
+    The one copy of this for the flight, the title and the ejection. It
+    is only right together with a screen y that grows with the y of the
+    eye's frame: seen from above (the eye at a negative y of the ship)
+    come the views with the cockpit, from below those of the belly."""
+    x, y, z = to_frame(m, -dx, -dy, -dz)
+    yw, pt = spherical(x, y, z)
+    # the nearest of the 7 bands and 12 sectors, 30 degrees each; a half
+    # goes to the one nearer the middle, as in the original
+    band = 3 + (pt + 14) // 30 if pt >= 0 else 3 - (14 - pt) // 30
+    if band <= 0:
+        i = 0
+    elif band >= 6:
+        i = 61
+    else:
+        k = (yw + 14) // 30 if yw >= 0 else -((14 - yw) // 30)
+        i = band * 12 - 11 + (-k) % 12
+    # the eye's up row against that direction's own right and up
+    x, y, z = to_frame(m, em[3], em[4], em[5])
+    d = view_dirs()
+    k = i * 6
+    a = -angle_cw((x * d[k] + y * d[k + 1] + z * d[k + 2]) >> 8,
+                  (x * d[k + 3] + y * d[k + 4] + z * d[k + 5]) >> 8)
+    i += table * 62
+    f = T.dir_frame[i]
+    if f == 0:                          # these two are stored nose left
+        a += 90
+    elif f == 36 and table != 1:
+        a -= 90
+    return f, T.dir_flip[i], a % 360

@@ -16,7 +16,7 @@
 # Objects 0..9 are ships (0 = the player), the rest are bolts, missiles,
 # explosions and rocks.
 
-from random import randint
+from random import randint, choice
 import wcmath as M
 import wcdata as D
 
@@ -99,8 +99,34 @@ OT_EXPLOSION1 = 49
 OT_EXPLOSION2 = 50
 OT_LASER_SPARK = 51
 
-# turns an explosion0/1/2 or a spark stays (two turns per frame)
-EXPLOSION_TURNS = (20, 12, 16, 12)
+# What animate_shape (spc.c) plays, one entry a turn, from objdata.c's
+# tables: the frame to show, or GROW - the explosion gets 6/64 bigger and
+# keeps its frame. A fighter's fireball (explosion1) so swells to three and
+# a half times its size within its 20 turns.
+GROW = 255
+EXPLOSION_ANIM = (
+    b'\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09',         # explosion0
+    b'\x00\xff\x01\xff\x02\xff\xff\x03\xff\xff\x04\xff\xff\xff\x05'
+    b'\xff\xff\xff\xff\xff',                             # explosion1
+    b'\x00\xff\x01\xff\x02\xff\x03\xff\x04\xff\x05\x06\x07',  # 2
+    b'\x00\x01\x02\x03\x04\x05')                         # laser spark
+
+# What is left of a ship (Create_explosion_debris, ship.c): seven pieces
+# of one of these four lists tumble on for 40 turns.
+OT_GIRDER = 41
+OT_TUBING = 42
+OT_SHEET = 43
+OT_WING = 44
+OT_GLASS = 45
+OT_RING = 46
+OT_PIPE = 47
+WRECKAGE = (b'\x2f\x2e\x29\x2a\x2b\x2c\x2d', b'\x2e\x2e\x29\x2a\x2b\x29\x2d',
+            b'\x2f\x2e\x2b\x2a\x2b\x2c\x2a', b'\x2d\x2a\x2b\x2c\x2f\x2e\x2d')
+DEBRIS_TURNS = 40
+# first frame, frames, turns per frame of the types 41..47; the sheet and
+# the wing are in fx05.wcs, the others in fx04.wcs
+DEBRIS_ANIM = ((0, 6, 2), (6, 6, 2), (0, 13, 1), (13, 16, 1), (12, 16, 1),
+               (21, 6, 1), (27, 6, 1))
 
 # flight results (nArcadeState)
 R_FLYING = 0
@@ -118,6 +144,34 @@ def rnd(n):
 def rndle(n):
     """RandomBelowOrEqual: 0 .. n"""
     return randint(0, n) if n > 0 else 0
+
+
+def animate(ob):
+    """One turn of an explosion (animate_shape, spc.c): the frame goes to
+    ob.turns. False when it has burnt out."""
+    a = EXPLOSION_ANIM[ob.typ - OT_EXPLOSION0]
+    k = ob.counter
+    if k >= len(a):
+        return False
+    ob.counter = k + 1
+    k = a[k]
+    if k == GROW:
+        ob.scale += 6 * (ob.scale >> 6)
+    else:
+        ob.turns = k
+    return True
+
+
+def debris_shape(ob):
+    """(sprite set, frame, flip) of a piece of wreckage."""
+    t = ob.typ
+    first, n, step = DEBRIS_ANIM[t - OT_GIRDER]
+    k = (DEBRIS_TURNS - ob.counter) // step % n
+    if t == OT_GLASS and k > 7:
+        # the pane turns back the same way, upside down
+        return 'fx04.wcs', (20 if k == 15 else 26 - k), (0 if k == 15 else 2)
+    return ('fx05.wcs' if t == OT_SHEET or t == OT_WING else 'fx04.wcs',
+            first + k, 0)
 
 
 def find_ratio(a0, a1, v, b0, b1):
@@ -369,6 +423,9 @@ class World:
         o = self.o
         for i in range(NSHIP, NOBJ):
             if o[i].cls == C_NULL:
+                return i
+        for i in range(NSHIP, NOBJ):
+            if o[i].cls == C_DEBRIS:    # wreckage makes room for a shot
                 return i
         return -1
 
@@ -802,7 +859,7 @@ class World:
                 self.mis.ship_state[ob.mship] = 3
             if ob.cls == C_CAPITAL:
                 ob.counter = (self.T.f[D.T_DAMAGE][ob.typ] >> 2) + 8
-                for _ in range(3):
+                for _ in range(4):
                     self.onboard_explosion(ob)
             else:
                 self.spawn_explosion(ob, OT_EXPLOSION1, ob.scale)
@@ -816,8 +873,7 @@ class World:
             own = ob.owner
             self.set_objects_data(ob, etype, own)
             ob.x = x; ob.y = y; ob.z = z
-            if etype == OT_EXPLOSION0:
-                ob.scale = 0x380
+            animate(ob)
             self.shock_wave(ob, blast)
             self.sound(4, victim)
         return 1
@@ -827,18 +883,37 @@ class World:
         if e is not None:
             e.x = src.x; e.y = src.y; e.z = src.z
             e.vx = src.vx; e.vy = src.vy; e.vz = src.vz
-            e.scale = max(64, (e.scale * scale) >> 10)
+            e.scale = (e.scale * scale) >> 8    # ShipExplosion, ship.c
+            animate(e)
         return e
 
     def onboard_explosion(self, ob):
-        e = self.new_object(OT_EXPLOSION0, ob.i)
+        e = self.new_object(OT_EXPLOSION2, ob.i)
         if e is not None:
             r = ob.radius
-            e.x = ob.x + (randint(-r, r) << 8)
-            e.y = ob.y + (randint(-r, r) << 7)
-            e.z = ob.z + (randint(-r, r) << 8)
+            # each axis between a quarter and half the radius off
+            e.x = ob.x + (randint(r >> 2, r >> 1) * choice((-256, 256)))
+            e.y = ob.y + (randint(r >> 2, r >> 1) * choice((-256, 256)))
+            e.z = ob.z + (randint(r >> 2, r >> 1) * choice((-256, 256)))
             e.vx = ob.vx; e.vy = ob.vy; e.vz = ob.vz
-            e.scale = 0x300
+            e.scale <<= 2
+            animate(e)
+
+    def wreckage(self, ob):
+        """Create_explosion_debris: the wreck goes, seven pieces of it fly
+        on. The original's eight specks of dust are left out."""
+        self.remove(ob)
+        for typ in choice(WRECKAGE):
+            e = self.new_object(typ, -1)
+            if e is None:
+                break
+            e.counter = DEBRIS_TURNS
+            e.x = ob.x + (randint(-50, 50) << 8)
+            e.y = ob.y + (randint(-50, 50) << 8)
+            e.z = ob.z + (randint(-50, 50) << 8)
+            e.vx = (ob.vx >> 1) + (randint(-25, 25) << 8)
+            e.vy = (ob.vy >> 1) + (randint(-25, 25) << 8)
+            e.vz = (ob.vz >> 1) + (randint(-25, 25) << 8)
 
     def shock_wave(self, src, blast):
         """explosion_shock_wave"""
@@ -1242,8 +1317,12 @@ class World:
             if c == C_NULL:
                 continue
             if c == C_EXPLOSION:
-                ob.counter += 1
-                if ob.counter >= EXPLOSION_TURNS[ob.typ - OT_EXPLOSION0]:
+                if not animate(ob):
+                    self.remove(ob)
+                continue
+            if c == C_DEBRIS:
+                ob.counter -= 1
+                if ob.counter < 0:
                     self.remove(ob)
                 continue
             if c < C_PROJECTILE:
@@ -1315,7 +1394,7 @@ class World:
                         elif rnd(100) < 50:
                             self.onboard_explosion(ob)
                     if ob.counter == 0:
-                        self.remove(ob)
+                        self.wreckage(ob)
                         return
             if ob.typ == OT_TIGERS_CLAW and self.landing_ok:
                 p = self.o[0]
