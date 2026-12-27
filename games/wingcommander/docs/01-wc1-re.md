@@ -1,9 +1,12 @@
 # 1. wc1-re: the reference
 
 <https://github.com/neuromancer/wc1-re> (GPL-3.0). This port was written
-against commit `62d70df`. Everything the ThumbyColor game does that is
-"original" was read out of this source, so learn to navigate it before
-changing game rules.
+against commit `62d70df`; later parts were read in `0534cfb` (December
+2026). In between the modern port moved from `src/sdl/` to `src/port/`,
+sorted into folders (`audio`, `game`, `graphics`, `input`, `platform`);
+these chapters use the new paths. Everything the ThumbyColor game does
+that is "original" was read out of this source, so learn to navigate it
+before changing game rules.
 
 ## 1.1 What it is
 
@@ -18,7 +21,7 @@ wc1-re is two things in one tree:
    digital music. Because the result is byte-exact, the code is not an
    interpretation of the game - it *is* the game's logic, with names
    added.
-2. **A modern port.** `src/sdl/` replaces Windows (DirectDraw, the
+2. **A modern port.** `src/port/` replaces Windows (DirectDraw, the
    multimedia timer, the `ix` audio library, the registry) with SDL2,
    switched in by `#ifdef SDL_PORT` in the game files. This "modern"
    build runs on macOS, Windows and Linux, and can play four data sets:
@@ -26,14 +29,14 @@ wc1-re is two things in one tree:
    music), FM Towns, and the Super Wing Commander Mac demo.
 
 The ThumbyColor port uses **DOS data** and the **game-core logic**. It
-uses nothing of `src/sdl/` as code, but three files there are the best
+uses nothing of `src/port/` as code, but three files there are the best
 existing description of DOS-only formats:
 
 | File | Why it matters here |
 |------|---------------------|
-| `src/sdl/resources.c` | the DOS archive container and its LZW compression |
-| `src/sdl/originfx.cpp` | a complete player for the DOS music and sound effects (MIDI sequencer + AdLib driver) |
-| `src/sdl/music.c` | how game music commands map onto that player (queueing, leaving at a bar line) |
+| `src/port/game/resources.c` | the DOS archive container and its LZW compression |
+| `src/port/audio/originfx.cpp` | a complete player for the DOS music and sound effects (MIDI sequencer + AdLib driver) |
+| `src/port/audio/music.c` | how game music commands map onto that player (queueing, leaving at a bar line) |
 
 ## 1.2 Reading the source
 
@@ -71,8 +74,8 @@ search keys.
 ## 1.3 Source map
 
 Game core (`src/`), grouped by what this port needs from it. Files in
-**bold** are already ported; the others are the source for the work
-ahead.
+**bold** are ported; "partly" and "not ported" name the source for the
+work ahead (chapter 11).
 
 | File | Contents | Ported to |
 |------|----------|-----------|
@@ -83,16 +86,18 @@ ahead.
 | **brains.c**, **smart.c**, **fl.c** | pilot AI: mission behaviours, the nine combat events, manoeuvre tables and scripts | `ai.py` |
 | **logic.c** (first half) | mission-type logic per ship, resource lists | `ai.py`, `world.py` |
 | **gameflow.c** | `PostMission`, `UpdateSeries`, scoring | `campaign.py` |
-| **screens.c** `ParseTests`, `SceneDirector` | conversation branching and shot dispatch | `talk.py` (text only) |
+| **screens.c** `ParseTests`, `SceneDirector` | conversation branching and shot dispatch | `talk.py` |
 | **cmpgn.c** `AddPCName`, `LoadMissionData` | text tokens, mission record loading | `talk.py`, `wcdata.py` |
 | **objdata.c**, **game.c**, **data.c** | ship / weapon statistics, AI tables, cockpit geometry | `tool/wc1/tables.py` |
-| **targ.c**, **auto.c**, **nav.c** | objectives, autopilot, nav map | `world.py`, `flight.py` (simplified) |
-| cmpgn.c `LoadFace`, `LongTalk`, `CloseTalk`, `ParseMouthAnimation`, `ParseFaceAnimation` | talking heads | chapter 5 |
-| screens.c (rest), killbrd.c | briefing-room shots, medals, office, bar, kill board | chapters 5, 6 |
-| logic.c `LoadSceneAnimationResources` ... `PlaySceneAnimation`, pilot.cpp `ShowMeanwhileTransition` | scripted cutscene animations | chapter 6 |
-| cutscene.c, launch.c, eject.c, ending.c, title.c | hard-coded cutscenes | chapter 6 |
-| comm.c, cockpt.c `send_message`, `npc_communication`, `vid_transmit` | radio | chapter 7 |
-| music.c | music state machine, `gametrack`, sound-effect dispatch | chapters 8, 9 |
+| **targ.c**, **auto.c**, **nav.c** | objectives, autopilot, nav map | `world.py`, `flight.py` (without the autopilot's film) |
+| **cmpgn.c** `LoadFace`, `LongTalk`, `CloseTalk`, `ParseMouthAnimation`, `ParseFaceAnimation` | talking heads | `talk.py` (chapter 5) |
+| screens.c (rest) | briefing room, podium, flight deck, death, funeral shots; medals, "The End" | `roomseq.py`, `deathseq.py`, `funeralseq.py`; medals and "The End" not ported |
+| cmpgn.c `Office`, killbrd.c | colonel's office; bar, kill board | the kill board as a text page; the rooms not ported |
+| **logic.c** `LoadSceneAnimationResources` ... `PlaySceneAnimation`, **pilot.cpp** `ShowMeanwhileTransition` | scripted cutscene animations | `scene.py` (6.1) |
+| **cutscene.c**, **launch.c**, **eject.c**, **title.c** | hard-coded cutscenes | `scramble.py`, `launchseq.py`, `ejectseq.py`, `funeralseq.py`, `titleseq.py` (6.2) |
+| ending.c | the endings | not ported |
+| comm.c, cockpt.c `send_message`, `npc_communication`, `vid_transmit` | radio | not ported, chapter 7 |
+| **music.c** | music state machine, `gametrack`, sound-effect dispatch | `wctune.py`, `flight.py` (chapters 8, 9) |
 | cockpt.c, damage.c, select.c, view.c | cockpit instruments, damage display, camera views | partly in `flight.py` |
 | barracks.c, trainsim.c | save / load screen, training simulator | not ported |
 | dib.c, winmain.c, winsys.c, sound.c, `ix/` | Windows back end | irrelevant |
@@ -109,11 +114,12 @@ Understanding the layering shows which parts are reusable ideas:
 ```
  game core (src/*.c)        unchanged rules, 320x200 8-bit frame buffer
         |   calls what used to be Win32 / ix
- src/sdl/compat.c, video.c, input.c, timer.c, audio.c
+ src/port/platform/compat.c, timer.c, graphics/video.c,
+          input/input.c, audio/audio.c
         |   SDL2 window, palette -> RGB, keyboard/joystick, 60 Hz timer
- src/sdl/resources.c        opens DOS / KS / FM Towns archives alike
- src/sdl/originfx.cpp       DOS music + effects on an emulated YM3812
- src/sdl/mt32.c, speech.c   optional MT-32 emulation, optional voice packs
+ src/port/game/resources.c      opens DOS / KS / FM Towns archives alike
+ src/port/audio/originfx.cpp    DOS music + effects on an emulated YM3812
+ src/port/audio/mt32.c, speech.c  optional MT-32 emulation, optional voice packs
 ```
 
 - The game draws into an 8-bit 320x200 buffer and calls `DIBslam` /
@@ -135,7 +141,7 @@ Understanding the layering shows which parts are reusable ideas:
   effects are `sfxNN.wav` files. The DOS data has neither; it has
   `MUSIC.MID` and timbres, and the effect definitions sit inside
   `WC.EXE`. That is why the game-side file `src/music.c` talks about a
-  "streamer" while `src/sdl/originfx.cpp` contains a MIDI sequencer:
+  "streamer" while `src/port/audio/originfx.cpp` contains a MIDI sequencer:
   the first is KS, the second is what the port added for DOS data.
 
 Why the C code itself is not compiled for the device: the modern
@@ -177,7 +183,7 @@ existed) but the port's logic was verified by reading source and data,
 not by instrumenting that binary. Instrumenting it - for example
 printing every `spacetrack()` call, or dumping the frame buffer after
 each cutscene step - is a cheap way to produce reference traces for
-the features in chapters 5 to 9.
+what is still to be built (chapter 11).
 
 ## 1.6 Where the modern port and the DOS game differ
 
@@ -185,7 +191,7 @@ Keep these in mind when a comment in wc1-re seems to contradict the
 data in your `GAMEDAT`:
 
 - DOS archives store their sections LZW-compressed; the code that
-  unpacks them is the port's `src/sdl/resources.c`, not the game core.
+  unpacks them is the port's `src/port/game/resources.c`, not the game core.
   Comments that cite `SM2.EXE` or `WC.EXP` addresses describe the
   Kilrathi Saga expansion and FM Towns executables. The port plays the
   expansions "the Kilrathi Saga way" on DOS data as well.
@@ -195,7 +201,7 @@ data in your `GAMEDAT`:
   blocks (`SdlPlayingSm2()`).
 - The DOS game shows an Origin FX logo before the title; KS dropped
   it. `src/port/game/dos_intro.c` restores it.
-- Speech (`src/sdl/speech.c`, `voices/`) is a modern addition for
+- Speech (`src/port/audio/speech.c`, `voices/`) is a modern addition for
   user-supplied recordings. The DOS game has no speech. Its only
   relevance here: `SdlVoiceMouthFrame` shows how to retime the mouth
   animation if speech were ever added.

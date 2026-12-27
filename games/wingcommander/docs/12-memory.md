@@ -2,10 +2,25 @@
 
 RAM is the tightest resource of this port. The first run on a real
 ThumbyColor ended in `MemoryError` at launch; this chapter records
-what was learned, how the game budgets its heap since, and what to do
-when a new feature needs room.
+what the game needs now, what was learned on the way, how the heap is
+budgeted, and what to do when a new feature needs room.
 
 ## 12.1 The numbers from a real device
+
+**Now** (device log of 2026-12-27, two sorties of one run, all with sound
+and flight music; free heap after a collection):
+
+| Line | First sortie | Second | What the step is |
+|------|-------------|--------|------------------|
+| launch | 140,384 | 137,072 | the launch scenes are gone, the cockpit's 12 KB are claimed, nothing of the flight is loaded |
+| flight | 47,904 | 47,248 | the flight's code, the world, the pilots |
+| music and effects | 27,488 | 27,152 | the player: **what is left while flying** |
+| landed | 76,592 | 76,576 | code and objects of the flight are gone, the world is still there for the score |
+
+Without flight music some 8 KB more are free. Switching the cockpit off
+frees nothing, its buffer is claimed all the same (12.6).
+What follows is how it came to this. The older numbers are of builds that
+held other things in memory; they are kept for their lessons.
 
 **The first build** died at launch. Its log (figures taken without
 collecting first, so they include garbage):
@@ -19,8 +34,7 @@ collecting first, so they include garbage):
 It failed asking for 8,000 contiguous bytes while 43 KB were free in
 total: the heap was **fragmented**, and the margin was small as well.
 
-**The clean build** - the shape this chapter's plan defends - flies.
-Its `WC mem` lines, each taken after a collection, on the same
+**The clean build** was the first that flew. Its `WC mem` lines, each taken after a collection, on the same
 device:
 
 | Line | Free heap | Cost of the step | What the step is |
@@ -35,17 +49,14 @@ device:
 | launch (second sortie) | 87,744 | | 32 bytes below the first: nothing leaks between flights |
 | flight (second sortie) | 63,456 | | |
 
-So: **about 231 KB of heap when the game starts, 63 KB free while
-flying, 88 KB free in the menus.** Two `launch` lines 32 bytes apart:
-nothing leaks between flights.
+Two `launch` lines 32 bytes apart: nothing leaks between flights.
 
 The same build then died at the title on a second ThumbyColor. That
 device runs its engine some 11 KB heavier, so its lines read `start`
 222,864, `buffers` 180,608, `code` 114,752, `ready` 85,408, and when
 the title built its own world only 17,136 bytes were left. The
 allocation that failed was a fresh `wcdata.Ai()` reading `ai.wc`:
-2,560 rounded bytes asked for inside `titleseq._title_world`
-(titleseq.py:2135). The file is 2,319 bytes in the current assets -
+2,560 rounded bytes asked for inside `titleseq._title_world`. The file is 2,319 bytes in the current assets -
 that log ran a stale conversion - but the shape stands: the cinematic
 needs some 70 KB, its module and tables, its own AI tables, a
 44-object world, and 47 KB of the missing room was held by the flight
@@ -71,12 +82,12 @@ The build that carried the briefing fix cleared the title on that
 device and died at the talking head of the first briefing: about 51
 KB left uncollected when it failed. The ask was 7,936 bytes inside
 `wcdata.Head` reading a face's file: head files run 13.4 to 18 KB and
-`load` hands back one block of their size (wcdata.py:28) - the same
+`load` hands back one block of their size - the same
 class of ask as the packet's: a file-sized block the heap, chopped by
 the title's landing and the flight's leftovers, had in no one piece.
 This is the failure the phase-owned plan exists to answer: before the
 conversation imports, everything a flight or cutscene held is popped
-and collected (MainGame.py:406-408), so the head's ask lands in room
+and collected (`Game.talk`), so the head's ask lands in room
 that is all its own.
 
 The restored build, on the device (2026-11-27): `start` 223,104,
@@ -118,13 +129,13 @@ the room is, and `scramble`'s 12,288-byte frame scratch rode through
 the launch held in its module's globals. The cockpit's 12,308-byte
 ask then landed in a hole no wider. The fix is the same discipline one
 link deeper: the launch scenes' modules leave by name and pop before
-the flight is built (`MainGame.py:496-503`, `:662-665`), `launchseq`
+the flight is built (`Game.mission`, `Game.fly`), `launchseq`
 imports the sky and the flight code only for its 3-D approach and
-guards the ask (`launchseq.py:258-267`), the flight lets its own code
+guards the ask (`launchseq._approach`), the flight lets its own code
 go again at the flight's end so every post-flight scene re-claims it
-in a guarded import (`MainGame.py:725-729`), and a cockpit ask that
+in a guarded import, and a cockpit ask that
 finds no hole gives the flight the full-screen view instead of ending
-the game (`flight.py:234-252`).
+the game (`Flight.load_cockpit`).
 
 The build that carried the flight fix cleared the flight on the same
 device - `launch` 133,344, the launch room entire again (some 89 KB
@@ -141,26 +152,23 @@ some 8.5 KB, `scramble` and its 12,288-byte scratch 22.2, `sky`
 5.9, `flight` 15.2, `ai` 14.8. The room the flight had released was
 spoken for before the scene drew its first picture, and the
 direction bases' ask found no piece in what was left (fact 3). The
-chase never needed the flight module: its projection mirrors
-`flight.py:344-457`, `:276-312` and `world.py:144-158` in its own code - it
+chase never needed the flight module: its projection is mirrored in its
+own code - it
 had borrowed only the flight's two focal lengths, two colours, its
 explosion sets and its truncating divide. The fix is step 2's rule
 one scene deeper: those numbers and `_tdiv` stand mirrored in
-`ejectseq.py:142-158`; the scene imports what it draws with inside,
-for itself - `scramble` in `eject` (`ejectseq.py:944-946`) and
-`sky` in `_chase` (`:691-693`) - every ask guarded, no
-room and the scene plays its simpler path instead of ending the
-game: no seat scene, a chase without stars (`:755-763`), a chase
-skipped when the bases find no hole (`:767-770`), the chase's sort
-tuples swept one pass wide by a `collect()` in its loop
-(`:867`). The flight itself was already gone when the scene
+`ejectseq.py`; the scene imports what it draws with inside,
+for itself - `scramble` in `eject` and `sky` in `_chase` - every ask
+guarded, no room and the scene plays its simpler path instead of ending
+the game: no seat scene, a chase without stars, a chase
+skipped when the bases find no hole, the chase's sort
+tuples swept one pass wide by a `collect()` in its loop. The flight itself was already gone when the scene
 started: `fly` had released the `Flight` instance with its sprite
-sets, the cockpit, the star field and the code (`MainGame.py:713-
-729`); what stays is the `World` the chase reads the ship from and
-the campaign scores with, gone after `post_mission`
-(`:613-614`). `mission` now checks `sys.modules` before popping
+sets, the cockpit, the star field and the code; what stays is the
+`World` the chase reads the ship from and the campaign scores with, gone
+after `post_mission`. `mission` now checks `sys.modules` before popping
 `scramble` after the scene - if the guarded import never fitted
-there is nothing to pop (`MainGame.py:591-595`, `:604-608`). The
+there is nothing to pop. The
 device's rate line printed that run: 15.1 pictures a second, 6.2
 turns, worst 79 ms.
 
@@ -175,7 +183,7 @@ to prevent, and the device logs say so:
   the reservation had bought the briefing's room by eating the
   intro's headroom (fact 3).
 - **title import**: the module's globals dict, resizing its hash
-  table to prime 167 slots (`WHITE = 0xFFFF`, `titleseq.py:1750`),
+  table to prime 167 slots (`WHITE = 0xFFFF` in `titleseq.py`),
   asked 1,336 bytes with `FREE 18,416` taken without collecting. The
   module's 99 bytecode arrays, landed earlier in the same import,
   had carved every free run narrower than 1,336 bytes. And the pop
@@ -188,7 +196,7 @@ to prevent, and the device logs say so:
 
 `__slots__` on `Lite` proved the device does not honour the
 declaration (fact 2): the same 296-byte attribute-table ask came back
-at `world.py:281`, the first store under the slotted class.
+at the first store in `world.Lite`, the slotted class.
 
 The experiment is gone; `bootmem.py` does not exist. The heap is
 asked for real blocks again, and 12.2's plan is the one the clean
@@ -200,7 +208,7 @@ where they land. What survives from the experiment: these facts, the
 stat-instead-of-open rule (12.4), and the deferral and pop discipline
 of 12.2 step 2.
 
-Three facts explain most of it:
+**Three facts** explain most of it:
 
 1. **Code lives in RAM, and it comes back only when nothing holds
    it.** A `.mpy` read from the file system copies its code to the
@@ -303,156 +311,75 @@ song is only loaded when `SCENE_ROOM` is free.
 
 ## 12.2 The memory plan
 
-`MainGame.py` documents and implements it at the top of the file:
+The top of `MainGame.py` has it in short.
 
-1. **One standing reservation: the frame cache.** Right after
-   `wcdata` is imported - and before any other game module - the game
-   allocates `CACHE` (`MainGame.py:65`), the largest block it ever
-   needs, once, for the whole session. Nothing else is held at
-   start-up: no arena, no boot buffer, no boot-loaded flight code.
-   The cache's **content** is forgotten at every phase boundary -
-   `CACHE.reset()` before the title imports (`MainGame.py:255`),
-   after the title (`MainGame.py:269`), when a flight is built
-   (`flight.py:137`) and at flight end (`MainGame.py:714`) - so no
-   stale frames ride into the phase that follows and nothing a
-   conversation or a cutscene cached is still held when it is gone.
-2. **Code is claimed where the room is, and let go when the scene
-   is done.** `flight` and `ai` are not imported at start-up
-   (`MainGame.py:70-78`): a cinematic never flies, so holding them at
-   boot spends the title's room on a flight no one is flying yet -
-   exactly how the floor build's title died (12.1). `Game.fly`
-   claims them at launch, where the room is large again - the launch
-   scenes' release has just re-formed it, and nothing has claimed the
-   flight's code before that (the device's launch crash paid it early,
-   12.1); `Game.options` borrows `flight` briefly for the speed names -
-   `ai` comes with it (`flight.py:29`) - and lets both go again when
-   the menu closes (`MainGame.py:349-352`). The flight's end lets
-   `flight`, `ai` and `sky` go again (`MainGame.py:725-729`), so every
-   post-flight scene re-claims the room and lands the code in guarded
-   imports of its own: the fly-off's 3-D approach takes it for itself
-   (`launchseq.py:258-267`, `MainGame.py:546-553`); the eject chase
-   never lands the flight at all now - its projection is mirrored
-   in its own code (`ejectseq.py:142-158`) and its room pays only
-   the scene's own code, claimed guarded (`MainGame.py:570-573`).
-   No room, the simpler scene, never an out-of-memory ending the
-   game. A scene module must never import the flight code at its
-   own top: `launchseq` did, and the launch scenes paid the flight's
-   room before the flight was built (12.1); it imports lazily now
-   (`launchseq.py:69-77`). `ejectseq` did the same with `scramble`,
-   `sky` and `flight` at its top, and the eject chase paid their
-   code in the room the flight had just freed (12.1's eject crash);
-   it lands nothing at its top now and imports what it draws inside,
-   guarded. The title's pop list
-   drops them before its import (`MainGame.py:252-254`). A pop returns
-   a module in full, code included, once nothing holds it (fact 1),
-   and a re-import pays its landing again - so the flight code is paid
-   at every launch and the flight-free stretch holds neither. `world`
-   and `wcmath` are not at boot either: `titleseq` pulls them itself,
-   so a boot copy would spend the title's room on a world the title
-   has claimed for itself.
-3. **Every other large buffer belongs to the phase that uses it:**
-   claimed when that phase starts, after the previous phase's release
-   has made the heap fresh, and given back whole when the phase ends.
-   Nothing is ever borrowed from a standing reservation.
-   - the title's text canvas, 128 x 112 = 14,336 bytes, claimed at
-     `MainGame.py:262-265` right after the pop and collect, and given
-     back at `MainGame.py:270`; if the ask fails the title runs its
-     text-less path (`titleseq` falls back) instead of raising;
-   - the cockpit, `D.CK_SIZE` = 12,308 bytes, claimed only when the
-     cockpit option is on and its file exists (`flight.py:225`),
-     and guarded: if no hole is wide enough the flight takes the
-     full-screen view instead of raising (`flight.py:234-252` - the
-     device's launch died on this very ask, 12.1) - the flight's own
-     buffer, given back with the flight (`del fl`, `MainGame.py:713-715`);
-   - a conversation's packet (8 KB on average, 11.3 KB at most) read
-     whole into the heap per briefing (`wcdata.briefing_packet`), a
-     face's picture 13.4 to 18 KB - each face change drops the
-     previous head, collects it back into the heap the same breath,
-     and only then claims the new block, so one face's picture is
-     ever live (`talk.py:499-519`; the device's third-face failure,
-     12.1's restored-build log), the backdrop's 7,936-byte view once
-     per conversation (`talk.py:487-490`) - all the conversation's
-     own, given back when `Game.talk` ends (`MainGame.py:415-417`);
-   - the scramble scratch, 12,288 bytes (`scramble.py:100`), claimed
-     with the module and given back whenever the module is popped and
-     collected: the title's pop list, the launch scenes' release
-     before `fly` (`MainGame.py:503` with `fly`'s pops at
-     `:662-665`) and every post-flight release (`:525-527`,
-     `:558-560`; after an ejection only when the guarded import
-     fitted - `:591` `sys.modules` check, pop at `:594-595`). Held
-     in the module's globals it rode
-     through the launch in the crash build (12.1).
-4. **Every phase starts with the room entire.** Before a phase's
-   big claims, everything the previous phase held is popped and
-   collected, so the phase's imports and buffers land in one fresh
-   run instead of pieces carved out of a fragmented free list:
-   - the title pops `flight` and `ai` plus the ten modules a flight
-     or a cutscene may have left behind - the intro's `introfx`, the
-     launch scenes, the interpreter and the end scenes
-     (`MainGame.py:252-260`) - resets the cache and collects (the
-     `pop` line);
-   - the conversation pops `flight`, `ai`, `world`, `wcmath`, `sky`
-     and `scene` (`MainGame.py:406-408`): the head asks some 18 KB in
-     one block and the heap must be swept clean for it; a later
-     mission re-imports what it needs and pays its landing again -
-     the price of starting each phase fresh;
-   - the flight pops `scene`, `launchseq` and `scramble`
-     (`MainGame.py:662-665`) after `mission` has dropped those last
-     two names from its own frame first (`:503`): a pop returns a
-     module only when nothing holds it (fact 1), and the live frame's
-     names held these - `launchseq`'s globals holding `scramble`,
-     whose globals hold the 12,288-byte scratch; the pop with its
-     collect is what re-forms the launch room the flight claims for
-     its code and cockpit (the device's crash build skipped this step
-     and died, 12.1);
-   - everything else the previous scenes held - `talk`, `introfx`,
-     `titleseq`, `ejectseq`, the funeral and the death scene each
-     dropped themselves in the function that ran them, and the launch
-     scenes' sprite sets are freed by `scramble.cleanup` and
-     `launchseq.cleanup`.
-   - at the end of every scene its own module goes the same way -
-     `del` the local name, `sys.modules.pop`, `collect`
-     (`MainGame.py:231-233`, `:271-273`, `:415-417`, `:524-527`,
-     `:557-560`, `:585-596`, `:725-729`, `:764-766`): one scene is one
-     class, imported for its turn, deleted completely when its turn
-     ends, and a collection frees its bytes without leaving fragments -
-     no scene's buffers outlive the scene, and after each step -
-     cutscene, talking heads, and above all the flight - the heap
-     starts fresh. The flight's `world` stays only for scoring, then
-     `del world` and `collect` (`MainGame.py:613-614`).
-5. **Collect early.** `gc_pace()` sets `gc.threshold` at flight start
-   so a collection runs whenever half of the free heap has been used
-   up, instead of when the heap is full. MicroPython has no reference
-   counting, so a scene that does not fly must collect itself:
-   `titleseq._pace` (titleseq.py:1117) sweeps once per drawn frame,
-   keeping the cinematic's garbage one frame wide instead of letting
-   it pile up until the title's tables no longer fit.
+1. **What stays for the whole session**, claimed at start-up while the
+   heap is in one piece:
+   - the frame cache, 28 KB (`CACHE`, below). Its *content* is forgotten
+     at every change of phase (`CACHE.reset()`), so that no old frames ride
+     into the next one;
+   - the sound that core 1 uses, some 16 KB: `wcfm`, `wcout`, their arrays
+     and the thread's stack;
+   - tables, fonts and palette, `ui` and `wcgfx`.
 
-What changed against the first version, and the estimated effect:
+   Two things are given back instead: the engine's sample and cutscene
+   players, which this game does not use (`release_engine_audio`, 11 KB),
+   and the display's own picture (`use_engine_buffer`, 32 KB, 6.4).
+2. **Code is claimed where the room is, and let go when its scene is
+   done.** `flight` and `ai` are loaded by `Game.fly`, not at start-up, and
+   go when the flight ends together with `sky` and `wckeys`; so does every
+   scene's module, `talk`, and the players of the menus and of the flight.
+   `world` and `wcmath` stay until something pops them: the title, a
+   conversation, and `Game.mission` once the score is taken. A scene module
+   must not import the flight's code or `scramble` at its top, only inside
+   the function that draws with it, guarded: `launchseq` and `ejectseq` did
+   that once and paid for it (12.1).
+3. **Every other large buffer belongs to the phase that uses it**: claimed
+   when that phase starts, given back whole when it ends.
+   - the title's text canvas, 14,336 bytes; without it the title shows no
+     text;
+   - the cockpit, 12,308 bytes, claimed by `Game.fly` *before* the
+     flight's code and handed to the `Flight`; without it the flight has
+     the full-screen view;
+   - a conversation's packet (8 KB on average, 11.6 KB at most), one face at
+     a time (13.4 to 18 KB; `Talk.load_face` drops the old one and collects
+     before it claims the new one), and the backdrop's 7,936 bytes, which
+     the room pictures use as their canvas too. The funeral does without
+     the backdrop;
+   - `scramble`'s scratch, 12,288 bytes, which comes and goes with the
+     module;
+   - the flight's music: 64 bytes for each of 13 tracks and the open file,
+     all claimed before the first turn.
+4. **Every phase starts with a clean heap.** `Game.title` pops everything a
+   flight or a scene may have left (`_drop_scenes`), `Game.talk` pops
+   flight, pilots, world and sky, `Game.fly` pops the scenes. Before a pop
+   the running function drops its own names for the module (fact 1), and
+   after it comes a `collect()`.
+5. **Music gives way.** A song is only loaded if enough stays free for the
+   scene: `TITLE_ROOM`, `SCENE_ROOM` in `MainGame.py`, `MUSIC_ROOM` and
+   `AUDIO_ROOM` in `flight.py`. Otherwise the log says so and the scene
+   runs without.
+6. **Collect early.** `gc_pace()` sets `gc.threshold` at flight start so a
+   collection runs whenever half of the free heap has been used up, instead
+   of when the heap is full; the title does the same with a quarter.
+   MicroPython has no reference counting: what is dropped is free only
+   after a collection.
+
+What it saved against the first version:
 
 | Change | Saves |
 |--------|-------|
-| frame cache 10 x 2,112 + 3 x 8,000 = 45.1 KB -> three pools, 28.4 KB (below) | 16.7 KB |
+| the display draws into the engine's buffer | 32 KB |
+| songs read in pieces instead of held in memory | up to 45 KB of buffers |
 | `world.Lite` for the 34 non-ship object slots (12.3) | about 20 KB |
+| frame cache 10 x 2,112 + 3 x 8,000 = 45.1 KB -> three pools, 28.4 KB (below) | 16.7 KB |
 | briefing packet and `talk` module not held during the flight | 10 to 16 KB |
 | cockpit read straight into its buffer (no second copy while loading) | 12 KB of peak |
-| unused `Obj` fields removed (72 attributes: a 73-slot table) | about 2 KB |
-| no boot arena: the room is not carved at start-up; every large buffer exists only while its phase needs it and goes back whole | all of the arena's 50 KB, and the fragmentation it caused |
+| the engine's sample player unloaded | 11 KB |
+| the settings screen split from the key map | 4 KB in flight |
 
-The savings are estimates from sizes - the first build never got far
-enough to be measured the same way. What is measured is the result
-(12.1): the whole flight setup costs 24 KB on top of the frame
-cache. The only large asks left in a session are code: `flight`, `ai`
-and `sky` landing at every launch that claims them - 30,905 bytes as
-`.mpy`, some 36 KB once loaded [estimate] - paid into the hole the
-launch scenes' release re-forms, and landed again by the post-flight
-scenes that need it, each in its own guarded import (12.2 step 2). A re-import after a
-pop pays its landing again in full - a popped module gives its code
-back once nothing holds it (fact 1) - so the flight code is paid at
-every launch. What stays resident is what nothing pops: `world` and
-`wcmath` stay loaded once the title has pulled them in, for the
-mission flow, and every later scene is that much narrower; the rest
-comes and goes with its scene.
+The savings are estimates from sizes; what is measured is the result
+(12.1).
 
 ### The frame cache
 
@@ -522,8 +449,8 @@ accidental `ob.sh[0] = ...` on a non-ship fails loudly.
 - **A buffer above about 2 KB that a feature needs is owned by the
   phase that uses it** (12.2 step 3): claimed when the phase starts,
   after the previous phase has popped and collected, and given back
-  whole when the phase ends. The frame cache is the one standing
-  reservation; nothing borrows from it. Two features that never run
+  whole when the phase ends. The frame cache and the sound's
+  arrays are the only standing reservations; nothing borrows from them. Two features that never run
   at the same time may reuse a buffer by claiming it at each of their
   starts - a talking head and a flight both want about 12 to 18 KB,
   and each claims its own while the other's is gone.
@@ -532,8 +459,8 @@ accidental `ob.sh[0] = ...` on a non-ship fails loudly.
 - **A probe is a `stat`, never an `open`.** `open` allocates the
   file system's own buffer - 1,148 bytes on this device - and a
   fragmented heap refused that ask with about 13 KB free in no
-  piece (12.1's playback log). `wcdata.exists` stats
-  (`wcdata.py:16-26`). Real reads still open, and the plan is what
+  piece (12.1's playback log). `wcdata.exists` stats.
+  Real reads still open, and the plan is what
   keeps a wide hole ready when the ask lands.
 - **Do not hold a file's contents to use a few records.** `seek` and
   read the record (`wcdata.Mission`, `SpriteSet`).
@@ -541,25 +468,23 @@ accidental `ob.sh[0] = ...` on a non-ship fails loudly.
   A dropped object gives its bytes back only at a sweep (fact 1), so
   `self.big = None` followed by `collect()` before claiming the next
   block is what makes it a hole again: `talk.load_face` does this at
-  every head change (`talk.py:501-502`), and it is the rule behind
+  every head change, and it is the rule behind
   "after each step the memory always starts fresh" - garbage kept
   without a sweep is heap held, and fact 3 refuses the next big ask
   if the sweep left no piece wide enough.
 - **A name bound in a live frame holds its module.** Before a pop,
   `del` every local name the running frame binds to the module (fact
   1) - `mission` drops `scramble` and `launchseq` before `fly` pops
-  them (`MainGame.py:496-503`) - and release holder and held
+  them - and release holder and held
   together: `launchseq`'s globals hold `scramble`, so popping
   `scramble` while `launchseq` is alive returns nothing.
 - **A big ask that may find no hole degrades instead of raising.**
   Guard the claim where the buffer is needed and give the scene its
   simpler path when the ask fails: no cockpit but the full-screen
-  view (`flight.py:234-252`), the fly-off's deck slide without its
-  3-D approach (`launchseq.py:261-267`), the eject module skipped
-  and the pilot picked up unseen (`MainGame.py:570-573`), the seat
-  scene skipped when `scramble` finds no room (`ejectseq.py:944-946`), the chase run without stars when `sky` does not land
-  (`ejectseq.py:691-693`, `:755-763`) and skipped when the
-  direction bases find no hole (`:767-770`) - a degraded scene is
+  view, the fly-off's deck slide without its 3-D approach, the eject
+  module skipped and the pilot picked up unseen, the seat scene skipped
+  when `scramble` finds no room, the chase run without stars when `sky`
+  does not land and skipped when the direction bases find no hole - a degraded scene is
   still a scene; an out-of-memory ends the game.
 - **Classes with many instances get few attributes.** Mind the table
   steps (fact 2). Prefer one `bytearray` or `array` for N things over
@@ -575,20 +500,18 @@ accidental `ob.sh[0] = ...` on a non-ship fails loudly.
 The game prints the free heap after a collection at fixed points:
 
 ```
-WC mem start    after the engine, before the game allocated anything
-WC mem buffers  frame cache allocated - the one standing reservation
+WC mem start    after the engine, its sample player already unloaded
+WC mem buffers  frame cache allocated
 WC mem code     the boot list's modules loaded
-WC mem ready    tables, fonts, sound handles; the menu's baseline
+WC mem ready    tables, fonts, core 1's sound; the menu's baseline
 WC mem pop      the title's release done, before titleseq lands
+WC mem music    the title's song loaded
 WC mem title    titleseq landed: what the cinematic costs to arrive
 WC mem preworld titleseq's own step: before its world is built
 WC mem font     titleseq's own step: after its ship art has arrived
-                (titleseq.py:2161, :1155)
 WC mem launch   at "Launch", after the launch scenes are popped and
-                collected and before the flight is built
-WC mem flight   flight built: what is left while flying (the flight's
-                code and its cockpit buffer are claimed inside this
-                step)
+                collected; the cockpit's buffer is claimed
+WC mem flight   flight built, with its code
 WC mem music and effects
                 the flight's sound loaded: what is left while flying
                 (`WC mem effects` in a flight without music)
@@ -597,35 +520,16 @@ WC mem death    the world as well: before the death scene
 WC mem funeral  the funeral's code loaded, before its conversation
 ```
 
-Differences between consecutive lines are the cost of each step.
-`pop` minus `ready` is what the title's release returns minus what
-the intro spent: a pop returns a module in full only when nothing
-holds it (fact 1), so read this line expecting the modules' code
-back - it is owed only if a live object does not hold it. `title`
-minus `pop` is the cinematic's full landing: `titleseq`'s some 33 KB
-together with `world` and `wcmath`'s some 41 KB, which arrive on the
-same import (the arena build measured this at 79,456 - the landing
-does not depend on the arena). `flight` is the number that matters:
-it must cover the garbage of a few frames. It was 63 KB in the clean
-build, which had paid the flight code at boot; now the code lands
-inside the launch-to-flight step (12.2 step 2), so this line reads
-some 36 KB below the clean figure by design, and the cockpit's 12.3
-KB are claimed inside it only when the hole is wide enough
-(`flight.py:234-252` - the flight flies the full-screen view when it
-is not). `Lite` keeps the world cheaper than full `Obj` tables
-(12.3), and the release before the flight returns the launch room:
-the device log 2026-11-27 measured what this line's estimate aimed
-at - `launch` 133,344 with the room the release re-formed (some 89
-KB returned against the crash build's 44,144), a step of 91,984
-into `flight` 41,360 - the flight's code landing, its construction
-and the cockpit's 12,308, paid inside the step by design - and
-31,040 back at `landed` 72,400. 41 KB is above the 10 to 22 K this
-line warned about; the stutter and crash guesses below it (roughly
-20 KB stutter from frequent collections, 10 KB crashes in busy
-scenes) stay untested [guess - neither limit has been tried].
-Compare the `launch` and `landed` lines of consecutive sorties to
-catch a leak: the clean build read 32 bytes between two `launch`
-lines and nothing leaked.
+After a flight there is a line `WC rate` (4.4.1), and when a player closes
+a line `WC audio` (10.0).
+
+Differences between consecutive lines are the cost of each step. The
+number that matters is `music and effects`: it must cover the garbage of a
+few frames. With 27 KB the device flew whole sorties (12.1). The limits
+below are not tried: roughly 20 KB would mean stutter from frequent collections, 10 KB a crash
+in a busy scene [guess]. Compare the `launch` and `landed` lines of
+consecutive sorties to catch a leak: between the first two, `launch` lost
+3 KB in the last log, `landed` nothing.
 
 `main.py` also prints `FREE` when the game dies. That figure is taken
 without collecting, so it is a lower bound.
@@ -660,12 +564,11 @@ In order of effort:
    table at any level, and this build has no asserts to drop. `-s`
    swaps the 110-character staging-path module name for the short
    file name.
-2. **Cockpit off** frees again: the flight claims the cockpit's
-   12,308 bytes only when the option is on and `ck%d.wc` exists
-   (`flight.py:225`), so a flight with the option off never
-   allocates them - some 12 KB of heap stays free while flying. It
-   also saves flash reads and draw time: the flight never loads
-   `ck%d.wc`.
+2. **No cockpit, no buffer.** `Game.fly` claims the cockpit's 12,308
+   bytes before it looks at the option, and the flight keeps them. Claiming
+   them only when the option is on would leave 12 KB more to flights
+   without a cockpit (but switching it on in flight would then depend on
+   finding a hole).
 3. **Fewer object slots**: `NOBJ` 44 -> 36 saves about 3 KB and caps
    the number of simultaneous bolts and debris.
 4. **Split `flight.py`**: the flight computer (pause menu, nav map,
@@ -674,34 +577,25 @@ In order of effort:
 5. **Split `world.py` / `ai.py` by phase**: mission setup code
    (`init_ship`, `set_up_action_sphere`, formations) versus per-turn
    code. Harder, because both are needed during a flight.
-6. **Unload the flight code between flights** - already the shape:
-   the title, the options menu and the end of every flight let it go
-   (`MainGame.py:248-250`, `:349-351`, `:725-729`); `Game.fly` claims
-   it at launch and the post-flight scenes re-claim it in guarded
-   imports (12.2 step 2). What cannot go is the `World` instance the
-   result is read
-   from: it keeps the module alive (fact 1), so the result would have
-   to be copied into a small object first if the flight's outcome
-   ever needed to outlive the flight code.
+6. **Unload the flight code between flights** - done, `world` included
+   (12.2).
 7. **Freeze the modules into the firmware.** Frozen bytecode runs
    from flash and costs no heap at all - this alone would free about
    80 KB. It needs a custom firmware build, which is why it is last.
 
-## 12.7 What the measured budget means for the plans
+## 12.7 What is free for the open packages
 
-| Feature | Needs (estimate) | Runs when | Room there | Verdict |
-|---------|------------------|-----------|------------|---------|
-| radio (chapter 7) | portraits under 30 KB on flash, drawn through the frame cache; the 12 KB message table read by `seek`; some code | in flight | about 41 KB (`flight` 41,360 measured) | fits |
-| talking heads (chapter 5) | about 15 KB per face, one at a time, plus code | menus | about 47 KB; the face claims fresh room because the conversation's release precedes it | fits |
-| cutscenes (chapter 6) | interpreter code, sprites through the frame cache, one backdrop (7,936) | menus | about 47 KB | fits if frames stay within the cache pools |
-| music player (chapter 10) | tables 9 KB, timbres 4 KB, song buffers 14 to 45 KB, state 2 KB, plus perhaps 10 KB of code | always, also in flight | about 41 KB there (measured), about 47 to 65 KB in the menus | **fits in the menus**: one 13.3 KB slot plus state plus code fits the menus' free room; the long song buffers for the title track too. **tight in flight**: with the cockpit on, about 41 KB minus the flight's garbage; cockpit-off (12.6 item 2) frees 12 KB, and levers 4 and 7 open real room. |
+| Package (chapter 11) | Needs (estimate) | Runs | Room there |
+|---------|------------------|-----------|------------|
+| radio (A) | some 3 KB of code; lines by `seek`; portraits through the frame cache | in flight | 27 KB with music: fits, if nothing else is added |
+| missile lock (B), damage (E) | below 1 KB each | in flight | fits |
+| planets (G) | a sprite set's table; one or two pictures of a few hundred bytes in the frame cache | in flight | fits; watch the tiny pool |
+| Dralthi (I) | the same as the other ships | in flight | fits |
+| other views (J) | another 12 KB picture for each, read into the cockpit's buffer | in flight | fits only if they share the buffer |
+| medals, office (C), endings (D), bar, barracks (F) | module and scratch, 15 to 20 KB, like the other scenes | between flights | fits |
 
-The room each line names stays an estimate until its own log shows
-it - except the flight's, whose room is now measured. The clean
-build's table (12.1) is the reference - `ready` 96,896 and
-`landed` 64,896 are the menus' and the post-flight numbers that
-must not drift down between sorties. Music and sound need far less than
-this table expected, because the songs are read in pieces (12.1).
+`landed`, 76 KB in the last log, must not drift down from sortie to
+sortie; neither must `ready`.
 
 The tables step (29 KB at `ready`) is larger than its files suggest
 (types 9 KB, AI 2 KB, fonts 8 KB) and has not been looked into;

@@ -11,6 +11,7 @@ tool/wc1/shape.py       shape frames -> indexed bitmaps, palette reader
 tool/wc1/gfx.py         resampling, palette matching, .wcs and .COL.bin writers
 tool/wc1/mission.py     MODULE / CAMP / BRIEFING record readers (checks, --dump)
 tool/wc1/tables.py      tables copied out of wc1-re (what WC.EXE compiles in)
+tool/wc1/audio.py       packs songs, timbres and the effect records
 tool/wc1_inspect.py     read-only viewer for everything not converted yet
 ```
 
@@ -85,10 +86,15 @@ All little-endian. Loaders are in `wcdata.py`.
 | `brf<C>.wc` | BRIEFING.00C | `'WCB1', u32 n`, `n x (u32 offset, u32 size)`, the unpacked packets. Records are byte-identical to the original, **including the mouth and face strings** |
 | `head<NN>.wc` | TALKING.VGA 0-10 | `'WCH1'`, `u8 head x, y, w, h`, `u8 mouth x, y, w, h`, `u8 eye x, y, w, h`; then head pixels (w*h indices, 0 = transparent), 10 mouth patches, 10 eye patches (rectangles of the head, opaque) |
 | `bdrop.wc` | BRIEFING.VGA 0/6, RECROOM.VGA close-ups | `'WBD1', u8 n`, a key table of 2 bytes per entry (key = scene kind * 16 + conversation character, bit 0 = star field baked in), then n frames of 7,936 bytes, 128 x 62 palette indices |
+| `ti0.wcs`, `ti0geo.wc`, `ti1.wcs`, `ti1wd.wc`, `ti4.wcs` | TITLE.VGA 0, 1, 4 | the title's logo, the big font with its widths, the six menu buttons (6.2; three of the buttons are made by the converter, 3.4) |
+| `ti3.wcs`, `ti06`-`ti17.wcs` | TITLE.VGA 3, 6-17 | the Origin FX intro (`introfx.py`) |
+| `ovl.wcs` | TALKING.VGA 11 | the overlay of a conversation (5.3) |
 | `mid<NN>.wc` | MIDGAME.V0N | `'WCG1', u8 scene, u8 nvar, u16 npri, u32 pri_off`, the primary shape table (`npri x '<IBBbb'`), then `nvar x (6 x u16 counts + 5 x u32 offsets)`; objects `'<BBiiHhh'` with **x, y in original-pixel i32** (3.1's exception), a flat `'<BBh'` instruction stream, the secondary shape and the scene packet |
-| `comm.wc`, `comm2.wc` | COMMUNIC.DAT, COMMSM2.DAT | byte copies (currently unused) |
-| `*_128_NN.COL.bin` | RECROOM / BRIEFING .VGA | the engine's picture format: `u16 w, h, frames, flags`, RGB565 rows |
-| `sfx_*.ima` | synthesised in `convert_sounds` | the engine's IMA-ADPCM format, 15,625 Hz; **not Origin data** |
+| `comm.wc`, `comm2.wc` | COMMUNIC.DAT, COMMSM2.DAT | byte copies; nothing reads them until the radio is built (chapter 7) |
+| `*_128_NN.COL.bin` | RECROOM / BRIEFING / TITLE .VGA | the engine's picture format: `u16 w, h, frames, flags`, RGB565 rows |
+| `mus.wc` | MUSIC.MID | an index and the 41 songs, as they are (8.1) |
+| `tim.wc` | WINGLDR.TIM 1 | the 79 AdLib timbres (8.2) |
+| `sfx.wc` | the records in `tool/wc1/audio.py`, from wc1-re | 36 effects of eight bytes (9.1) |
 
 ### The sprite set (.wcs)
 
@@ -113,25 +119,21 @@ chapter 12.
 Index 0 doubles as "transparent", so the palette matcher never
 returns 0 for an opaque pixel.
 
+On the device all these files are one, `pack.wc` (3.6).
+
 ## 3.3 What is *not* converted yet
 
-Talking heads with their close-up backdrops (`head<NN>.wc`,
-`bdrop.wc`), the scripted "Meanwhile" scenes (`mid<NN>.wc`) and the
-first group of hard-coded scenes (SCRAMBLE.VGA 0-9, PILOTANM.VGA 0-1
-and the PCSHIP cockpit panels, 6.2) and, following them, the funeral
-art (`fun.wcs`, `con.wcs`) and the title's logo and menu buttons
-(`ti0.wcs`, `ti4.wcs` - the unified menu's six button frames, three
-of them synthesized at conversion time, 3.4) are converted already;
-what is left is:
+The packages are those of chapter 11.
 
-| Needed for | Source | Suggested output | Chapter |
-|-----------|--------|------------------|---------|
-| briefing-room shots, medals, office | BRIEFING.VGA 1-5, 7-10 | sprite sets + a table of positions | 5, 6 |
-| bar seats and pilots, barracks | RECROOM.VGA 3-11, 12 | sprite sets | 5, 6 |
-| endings and the big text | TITLE.VGA 1-3, 5, 17, OBJECTS.VGA 14 | sprite sets | 6 |
-| radio portraits | WINGMEN.VGA | one small sprite set | 7 |
-| music | MUSIC.MID, WINGLDR.TIM 1 | compiled songs + timbre bank | 8, 10 |
-| sound effects | records from wc1-re | a table next to the timbres | 9 |
+| Needed for | Source | Suggested output |
+|-----------|--------|------------------|
+| medal ceremony, office (C) | BRIEFING.VGA 7, 8, 10 | sprite sets, close-ups into `bdrop.wc` |
+| endings (D) | TITLE.VGA 2, 5, OBJECTS.VGA 14 is `fx14.wcs` | sprite sets |
+| bar with its pilots, barracks (F) | RECROOM.VGA 3-11, 12 (only frame 0 is there) | sprite sets |
+| radio portraits (A) | WINGMEN.VGA, WINGMEN1.VGA | one small sprite set |
+| planets (G) | PLANETS.VGA 1-11, PLANETS1.VGA, and section 0 of `camp<C>.wc` | sprite set |
+| cockpit and scenes of the Dralthi (I) | PCSHIP.V05 | like the other four ships |
+| damage in the cockpit (E), views to the sides and rear (J) | PCSHIP.V0N 1, 2, 7, COCKPIT.VGA 4-7 | sprite sets, `ck<N>.wc` |
 
 ## 3.4 Adding an asset kind: the recipe
 
@@ -157,34 +159,41 @@ what is left is:
    the rest, reuse buffers.
 6. **Register it in `tool/deploy.py`.** New Python modules must be
    added to the `wingcommander` entry's module list or they will not
-   reach the device; new asset extensions too (`.wc`, `.wcs`, `.ima`
-   and `.COL.bin` are already copied).
+   reach the device; new asset extensions too (`.wc`, `.wcs` and
+   `.COL.bin` are already copied).
 7. **Extend `tool/wc1_selfplay.py`** so the new screen is reached
    without a human, and assert on something visible (a non-black
    pixel count in the picture area is enough to catch a blank screen).
 
-## 3.5 Size budget so far
+## 3.5 Size budget
 
-Measured in the built `assets/` folder, previews excluded: **about
-4.6 MB** for three campaigns with talking heads, the scripted scenes
-and the hard-coded scenes done so far, the funeral and the title
-included. Ship sprites 1.2 MB, mission and campaign records 0.7 MB,
-briefing packets 0.6 MB, the thirteen heads 192 KB, `bdrop.wc`
-109 KB, the four WC1 "Meanwhile" files 0.2 MB, the five SM2 scene
-files 0.7 MB, the first-group cutscene art 0.37 MB (`scr` 181 KB,
-`pil` 82 KB, the cockpit panels 113 KB), `fun.wcs` 22 KB and the
-title's `ti0.wcs`/`ti4.wcs` 16.5 KB, the rest about 0.3 MB. Still to
-be added, at screen scale and without compression: radio portraits
-under 50 KB; the songs 207 KB and the timbre bank 4 KB (8.1, 8.2);
-the BRIEFING.VGA and RECROOM.VGA scene art about 0.4 MB (297 KB and
-98 KB at screen scale, 6.2) plus whatever of TITLE.VGA the endings
-still need - 349 KB was the whole-file figure, and its logo and menu
-sections are converted now.
+Measured in the built `assets/` folder, previews excluded: **5.2 MB** for
+the three campaigns.
+
+| | KB |
+|---|---|
+| ship sprites | 1,240 |
+| "Meanwhile" scenes: Wing Commander 215, Secret Missions 773 | 987 |
+| mission and campaign records | 705 |
+| conversations | 667 |
+| talking heads 196, close-up backdrops 254 | 450 |
+| cockpits and their panels | 199 |
+| songs | 207 |
+| art of the hard-coded scenes (`scr` 185, `pil` 94, `fun` 22) | 302 |
+| intro and title | 142 |
+| pictures behind menus and conversations | 112 |
+| briefing room and flight deck | 97 |
+| everything else (effects, fonts, tables, radio text, timbres) | 122 |
+
+What is not converted adds about half a megabyte at screen scale: the
+pictures of TITLE.VGA 5 some 220 KB, the rest of BRIEFING.VGA and
+RECROOM.VGA some 150 KB, the Dralthi some 60 KB, radio portraits under
+30 KB, planets under 20 KB [guess, from the frame sizes].
 
 ## 3.6 Deployment
 
 `python3 tool/deploy.py thumbycolor --game wingcommander` compiles the
-Python files with `mpy-cross` and builds a tree to copy to the device;
-`--remote` copies it. The game is registered for the ThumbyColor only
+Python files with `mpy-cross`, packs all assets into one file, `pack.wc`
+(6.4), and builds a tree to copy to the device; `--remote` copies it. The game is registered for the ThumbyColor only
 (the monochrome Thumby cannot run it). The asset folder is taken from
 your local `assets/` - convert before deploying.

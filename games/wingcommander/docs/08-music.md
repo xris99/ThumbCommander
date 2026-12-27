@@ -2,12 +2,10 @@
 
 This chapter specifies the song format, the instrument format, how the
 original AdLib driver turns both into register writes, and the rules by
-which the game picks and changes music. The port now implements the
-AdLib driver (`wcaudio.py`), the menu/scene sequencer (`wcmusic.py`)
-and the FM synthesis (`wcfm.py`), see 10.0;
-`MainGame` owns their lifetime and starts the out-of-flight cues. Flight
-background music remains intentionally disabled. Chapter 10 retains the
-device design and the measurements still required.
+which the game picks and changes music. All of it is ported: the AdLib driver
+(`wcaudio.py`), the sequencer (`wcmusic.py`), the chip (`wcfm.py`), the
+choice of the music in flight (`wctune.py`, 8.7). How they work together
+on the ThumbyColor is chapter 10.
 
 The DOS game's music system is Origin's **OriginFX**: standard MIDI
 files with a few private control events, played by a driver
@@ -15,9 +13,9 @@ files with a few private control events, played by a driver
 FM voices), a Roland MT-32, or the PC speaker. The AdLib version is
 the one to port: its instrument data is small and fully specified.
 
-Sources: wc1-re `src/sdl/originfx.cpp` (sequencer and AdLib driver,
+Sources: wc1-re `src/port/audio/originfx.cpp` (sequencer and AdLib driver,
 written from the DOS binaries; cited below as **[ofx]**),
-`src/sdl/music.c` (song queue), `src/music.c` (the game's music
+`src/port/audio/music.c` (song queue), `src/music.c` (the game's music
 decisions). Kilrathi Saga itself streams recorded music; `src/music.c`
 therefore talks to a "streamer", and the port redirects the same
 calls to OriginFX when DOS data is in use.
@@ -108,7 +106,7 @@ ending.
 - **In every song, every `MTrk` that has jumps has the same jumps at
   the same ticks with the same target ticks.** A song can therefore
   be flattened into one event stream with song-level loop and exit
-  points (chapter 10 relies on this).
+  points. The port does not: `wcmusic.py` keeps a cursor per track.
 - All songs played once through last 1,456 seconds. The longest is
   song 23 (165 s), the shortest 21 and 22 (under 2 s).
 - Notes held at the same time (all channels): at most 14; 6 or fewer
@@ -264,7 +262,7 @@ modulation rate and depth from the new timbre. Pitch bend is 14 bits
 **Rhythm mode** exists in the driver (timbre byte 11; the melodic
 allocator drops to 6 voices and voices 6-10 use register 0xBD bits
 0x10, 0x08, 0x04, 0x02, 0x01) but is reached only through sound
-effect 23 (9.2). A music-only player can omit it.
+effect 23 (9.2). The port leaves it out.
 
 ## 8.4 What a faithful player needs
 
@@ -330,7 +328,7 @@ becomes 1; the flight code reads that flag.
 | 17 | 30 | loop, exits | cruising: strike |
 | 18 | 31 | loop, exits | cruising: escort |
 | 19 | 25 | once | Origin FX logo (DOS only; `src/port/game/dos_intro.c`) |
-| 20 | 40 | loop | training simulator |
+| 20 | 40 | loop | training simulator (20-22: not in the port) |
 | 21 | 2 | once | simulator: next wave |
 | 22 | 2 | once | simulator: game over |
 | 23 | 165 | loop, exits, branch | title sequence; "The End" |
@@ -346,7 +344,7 @@ becomes 1; the flight code reads that flag.
 | 33 | 53 | loop, exits | debriefing after a good mission; "Meanwhile" after a won series; victory ending |
 | 34 | 44 | loop, exits | debriefing after a poor mission; "Meanwhile" after a lost series; retreat ending |
 | 35 | 125 | loop | barracks |
-| 36 | 108 | loop | colonel's office |
+| 36 | 108 | loop | colonel's office (not played by the port: package C) |
 | 37 | 24 | loop, exits | no call found |
 | 38 | 24 | loop, exits | medal ceremony, medal 3 |
 | 39 | 17 | loop, exits | medal ceremony, medals 0 and 1 |
@@ -357,18 +355,14 @@ does not create a second audio module in each scene. The scene entry points requ
 tracks above: intro 19, title/main menu 23, briefing 25, flight plan 26,
 hangar 27, launch/fly-off 28, landing 29, bar/kill board 30, ejection
 31, death/funeral 32 (branches 0/1), debriefing and "Meanwhile" 33/34,
-barracks/service record 35, and medal pages 38/39/40. Options keeps the
-current scene's track. The colonel's office (track 36) is not implemented
-yet. A missing scene-art file no longer suppresses the requested music.
-The flight has its own player for tracks 0-18 (8.7).
+barracks/service record 35, medal pages 38/39/40 and ending pages 33/34/23.
+Options keeps the current scene's track. The colonel's office (track 36)
+does not exist in the port yet. A missing scene-art file does not suppress
+the requested music. The flight has its own player for tracks 0-18 (8.7).
 
-On the PC the shared player outputs mono signed 16-bit PCM at 15,625 Hz
-on pygame channel 1 in 512-sample blocks. It starts an idle channel with
-`play()` and queues later blocks with `queue()`; output failures are kept
-in `_output_error`, and the phase owner closes the player instead of
-reporting a dead stream as playing. The Thumby path retains its 64-sample
-blocks and PWM output. Mixer tests establish rendered PCM, not physical
-speaker audibility.
+On the PC the same driver and chip give mono 16-bit PCM at 15,625 Hz to
+pygame (`wcpc.py`), on the ThumbyColor core 1 sets the speaker's PWM
+(`wcout.py`, 10.0).
 
 "Good mission" for the debriefing: the player's mission score is more
 than 70 % of the full score (`DeBriefing`, `src/cmpgn.c`).

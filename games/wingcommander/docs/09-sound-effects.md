@@ -1,11 +1,9 @@
 # 9. Sound effects
 
-State today: `wcsfx.py` is the 36-record effect player on top of the
-shared AdLib driver `wcaudio.py`; `wcmusic.py` is the menu sequencer;
-conversion packs the original MIDI, timbre bank and effect records as
-`mus.wc`, `tim.wc` and `sfx.wc` instead of synthesising the five old
-numpy/IMA placeholder sounds. Out-of-flight scenes can play the menu
-music. Flight background music is intentionally not started yet.
+State today: `wcsfx.py` plays the original's 36 effect records on the FM
+chip of chapter 10, alone or together with the flight's music. The flight
+uses 11 of them (9.4); the others wait for their game events or scenes
+(package H of chapter 11).
 
 The DOS original has **no sampled sound at all**. Every effect is a
 note (or a short series of notes) played on the same FM chip as the
@@ -14,7 +12,7 @@ them with `sfxNN.wav` recordings, which the DOS data does not
 contain. So "the original effects" on the ThumbyColor means: the FM
 player of chapter 10 plus the table below.
 
-Sources: wc1-re `src/sdl/originfx.cpp` (`g_aabOriginFxSoundRecords`,
+Sources: wc1-re `src/port/audio/originfx.cpp` (`g_aabOriginFxSoundRecords`,
 `OriginFxServiceSoundEffects`, `SdlPlayOriginFxSoundEffect`) - cited
 as **[ofx]** - and the `PlaySfxWaveFileByNumber(number, object,
 looping)` call sites in the game core.
@@ -126,12 +124,11 @@ up. Sound 8 alternates between two tags so rapid laser fire overlaps
 once. With all 8 channels busy, the oldest effect of equal or lower
 priority is stopped; if none qualifies the new effect is dropped.
 
-The Thumby port uses eight effect slots and eight FM voices. While
-music is playing, six voices belong to MIDI and two are available to
-effects; flight has no background music, so all eight are available to
-effects. This is a small-budget approximation of the AdLib's shared
-voice pool, not a separate effects chip. The tag/priority rules above
-still decide replacement and stealing.
+The port has eight effect slots, each with a channel of its own, and the
+nine voices of the one chip. In a flight with music they are shared: an
+effect takes a free voice, else the song's oldest note; a song never takes
+a voice from an effect (8.7). The tag and priority rules above decide which
+effect gives way to another.
 
 ## 9.4 What the port plays now, and the mapping
 
@@ -165,35 +162,28 @@ uses the reference's frame/deadline comparison, including its strict
 first-frame suppression. The low-shield alarm starts immediately and
 then retriggers every ten turns while the condition remains.
 
-Lock tones (21, 22, 24), lock malfunction, menu clicks (25), static
-(23), and cutscene-specific effects are not wired yet. The port does
-not yet have the missile-lock state machine needed to trigger the lock
-tones faithfully; inventing such a state machine would not be a sound
-implementation fix.
+Not played yet:
 
-Audio lifetime is phase-owned. `MainGame` closes and drops the menu
-`MusicPlayer` before flight, then pops `wcmusic` and `wcaudio` and runs
-`gc.collect()`. Flight imports `wcsfx` (and with it `wcaudio`) before
-its first turn, closes its player, and drops both on exit. This is the memory discipline required
-by docs/12; the old sampled-file `audio_open_id`/`audio_stop` ownership
-trap is no longer part of this path.
+| Effects | Wait for |
+|---------|----------|
+| 21, 22, 24 lock tones | the missile lock (package B); without it there is nothing to announce |
+| 3, 7, 23, 31 malfunctions | damaged systems with an effect (E) |
+| 25 menu click, 27 explosion in the cockpit, 13 debris | only their calls (H) |
+| 14-17 hangar and deck, 11, 18-20 launch, 29-31 and 36 funeral, 33, 34 ejection, 35 barracks, 4 in the death scene | the scenes load no effects; they have the music's player (H) |
+| 26 | no call found in the original |
 
-## 9.5 Implementation status and remaining work
+Audio lifetime is phase-owned. `MainGame.fly` closes the menus' player
+before the flight; `Flight.open_audio` loads the flight's before its first
+turn and `Flight.close` drops it, together with `wctune`, `wcsfx`,
+`wcmusic` and `wcaudio`. Only `wcfm` and `wcout`, which core 1 uses, stay
+(10.0, 12.1).
 
-The FM interpreter, MIDI/FE menu sequencer, effect records, positional
-volume, tag replacement, chaining, glide/repeat handling and the main
-flight event mappings are implemented. The remaining work is fidelity
-and validation, not a return to sampled placeholders:
+## 9.5 What was checked
 
-- compare the converted `mus.wc`, `tim.wc` and `sfx.wc` with the original
-  `MUSIC.MID`, `WINGLDR.TIM` and effect records; the register-level
-  reference comparison is still open;
-- uninstrumented PC self-play and mission checks pass with the converted
-  real assets; focused pygame mixer tests render non-zero PCM for every
-  mapped out-of-flight track and the flight-effect path (dummy mixer, not
-  a speaker-listening test); on the device `tool/sound_check.py` tests
-  speaker, music and effects one after the other;
-- measure the final Thumby memory footprint and exercise module
-  unloading between repeated scenes and flights;
-- add the remaining lock, malfunction, menu and cutscene effects when
-  their corresponding game mechanics exist.
+- On the device: speaker, music and effects one after the other with
+  `tool/sound_check.py`, and whole flights with both.
+- On the PC: the last change to the player left all 36 effects and 41
+  songs the same, sample by sample; `tool/wc1_check.py` and the self-play
+  run use the converted assets.
+- Not checked: the effects against wc1-re's player, by register log or by
+  ear (10.3).

@@ -1,186 +1,170 @@
 # 11. Roadmap
 
-Work packages in a sensible order. Each has a definition of done that
-can be checked without judgement calls. "PC" means verifiable on the
-emulation; "device" means it needs a real ThumbyColor.
+What is built, what is open, and in which order it makes sense. This is
+the one list of open work; the other chapters describe their subject and
+point here. State: December 27, 2026, checked against the code.
 
-The owner's stated priorities: cutscenes; talking heads (a selection
-or all); in-flight messages; understanding in-flight music and, as
-the goal, an FM music interpreter running in the background.
+"PC" means a check that runs on the emulation; "device" means it needs a
+real ThumbyColor.
 
-## 0. First: put the game on a device
+## 11.1 Done
 
-The game runs on a ThumbyColor after a rework for RAM (chapter 12
-has the measured budget: 63 KB free in flight, 88 KB in the menus).
-How fast it runs is still open. Everything below adds RAM and CPU
-load, so that part of the baseline comes first.
+| Package | Where | How it was checked |
+|---------|-------|--------------------|
+| The game on a device: RAM plan, game speed by the clock, 25 pictures a second at most | chapter 12, 4.4.1 | device: whole runs with several sorties |
+| All missions of the three campaigns, with escorts, ambushes, minefields and asteroids | chapter 4 | `wc1_check.py` flies all 76 |
+| Campaign tree, scoring, promotions, medals (as text) | 4.2 | `wc1_selfplay.py` up to the saved game |
+| Talking heads, lip sync, eyes, backdrops | 5.3 - 5.7 | `wc1_heads.py`; device |
+| Briefing room and flight deck with everybody in them; lines go on by themselves | 5.9 | `wc1_check.py` runs all 3,963 lines without a key; device |
+| "Meanwhile..." scenes | 6.1 | `wc1_scene.py`: 18 of 18 variants like a reference interpreter |
+| Hangar, deck, launch, fly-off, landing, death, ejection, stranded, funeral | 6.2 | `wc1_selfplay.py`; device |
+| Origin FX intro and title | 6.2 | the same |
+| Music: menus, scenes and flight, by the original's rules | 8.6, 8.7, 10.0 | against wc1-re's player on six songs (10.0); `wc1_check.py` for the rules; device |
+| Sound effects of the flight | 9.4 | device |
+| Options with pages for flight, sound and buttons | `options.py` | device |
 
-- Deploy (`tool/deploy.py thumbycolor --game wingcommander`) and fly
-  mission 1.
-- Record: the `WC mem` lines of the log (12.5); the `WC rate` line
-  printed after a flight (4.4.1) for a dogfight with six ships -
-  turns per second must reach the chosen rate (10 at "original"),
-  pictures per second say how much is left; load time of a mission.
-- Run the three audio measurements of 10.9.
+## 11.2 Open: missing parts of the original
 
-Done when these numbers are written into `../README.md` under
-"Status". If the picture rate is below about 15, optimise the flight
-loop before adding features (candidates: `flight.draw_object` sprite
-loads, `world.collide`, the AI's per-turn collision prediction).
+Sorted by what a player notices most, in the order proposed for the work.
 
-## 1. Radio (chapter 7) - PC
+| # | Package | Chapter | Size |
+|---|---------|---------|------|
+| A | Radio | 7 | large |
+| B | Missile lock | 4.10, 9.4 | small |
+| C | Medal ceremony and colonel's office | 6.2 | medium |
+| D | Endings | 6.2 | medium |
+| E | Damage that counts, and its display | 4.5, 4.10 | small |
+| F | Bar and barracks as rooms | 6.2 | medium |
+| G | Planets in the sky | 4.10 | small |
+| H | Remaining sound effects | 9.4 | small |
+| I | Secret Missions 2 specials | 4.10 | medium |
+| J | More faithful flight | 4.10 | several small ones |
+| K | Saved games, training simulator | 4.10 | medium |
 
-Smallest package, no new art needed for the text part, and it makes
-flights feel like the original at once.
+**A. Radio.** Today: four orders, the landing request, and four made-up
+lines for the wingman. The original's 154 lines are on the device
+(`comm.wc`) and nothing reads them. Wanted: `send_message` with its
+filter, the call sites of table 7.3, the two-step menu of 7.4, taunts, and
+the portraits in the right display (7.5, 7.6).
+Done when a test shows that every (personality, line) pair gives text and
+walks every state of the menu, and a self-play sortie logs at least one
+message of the wingman.
 
-1. `World.send_message` with the original filter; delivery loop in
-   `Flight`; lines from `comm.wc`; duration formula.
-2. All call sites of table 7.3.
-3. Two-step menu and `request()` with the conditions of 7.4.
-4. Portraits: `convert_portraits`, drawn in the right display.
+**B. Missile lock.** Missiles track at once. Wanted:
+`decrement_lock_time` with the waiting time and the difference between
+heat and image recognition, and its tones, effects 21, 22 and 24.
 
-Done when: a headless test shows every (personality, line) pair
-renders non-empty text; `wc1_selfplay.py` logs at least one wingman
-message per sortie; the menu test walks every state; `wc1_check.py`
-is still green.
+**C. Medal ceremony and office.** Both are text pages with the right music
+for the medals; the office has neither picture nor its song (36), and its
+conversation is not shown. Wanted: `AwardCampaignMedal` with the shots 6,
+7, 8 and 16, and `Office`, a normal conversation of scene type 4. Their
+lines are in the packets 2 and 1 of `BRIEFING.00x`, which are converted.
+Art: BRIEFING.VGA 7, 8 and 10, not converted.
 
-## 2. Music decisions (8.7) - PC
+**D. Endings.** Three text pages with the right music. Wanted:
+`ShowCampaignVictorySequence`, `ShowTigerClawEscapeScene` and
+`ShowTheEndScreen`. Art: TITLE.VGA 2, 5 and OBJECTS.VGA 14; the sections
+3 and 17 and the big font are converted already, for the intro.
 
-Done, December 2026: `wctune.py`, with its test in `tool/wc1_check.py`.
+**E. Damage that counts.** Of the player's systems the ion drive, power
+plant (only up to its explosion), shield generator, guns, fuel, core and
+pilot have an effect. "Ejection system", "Targeting", "Autopilot",
+"Computer" and "Communications damaged" are messages without any
+consequence. The original lets the instruments fail at random (`malf`),
+slows the recharging of shields and guns with a damaged power plant, and
+lets the ejection fail. It also draws the damage into the cockpit and
+lists it on the left display (`src/damage.c`). Two of the port's messages
+name the wrong system: "Targeting" and "Autopilot damaged" stand where
+`your_internal_damage` hits the acceleration absorbers and the repair
+systems.
 
-## 3. Talking heads (chapter 5) - PC, then device for RAM
+**F. Bar and barracks.** Their pictures stand behind the menus. Wanted:
+`RecRoom` with the barman and the two pilots who sit there (who, is known:
+2.7), and `BarracksScreen` with its animation. The bar menu should name
+the pilots. At present it always offers two tables, and
 
-1. `convert_heads` with the composite-then-scale method (5.6) and a
-   `--preview` sheet per face.
-2. Backdrops for the conversation characters (5.4).
-3. `Talk`: face loading, the two animation cursors exactly as in 5.5,
-   partial redraws.
-4. Podium lip sync for shots 2 and 11 (optional second step).
+- a pilot who has died still talks at his table (129 of the 132 table
+  conversations are the same whether he lives or not); the original leaves
+  his seat empty;
+- in eight missions nobody sits at either table, and choosing one shows
+  nothing.
 
-Selection if flash or time is short: faces 0, 9, 10 first (62 % of
-the lines), then the eight pilots.
+These two are errors of the port; mending them needs no art.
 
-Done when: every briefing, debriefing and bar scene of campaign 0
-plays through in a headless run without error (walk all records with
-both outcomes of each branch test forced); preview sheets show mouths
-and eyes in the right place for all eleven faces; on the device,
-`mem_free()` during a conversation stays above a margin you choose
-after step 0.
+**G. Planets in the sky.** The original hangs up to four planets, suns or
+nebulae into the sky of every star system (`init_constellation`, 2.7). The
+port has stars and dust only. Art: PLANETS.VGA 1-11, for Secret Missions 2
+PLANETS1.VGA.
 
-## 4. Scene interpreter and "Meanwhile" scenes (6.1) - PC
+**H. Remaining sound effects.** 11 of the 36 are used. Missing: the lock
+tones (package B), menu click (25), damaged systems (3, 7, 23, 31; package
+E), explosion inside the cockpit (27), debris (13), and all effects of the
+scenes: hangar 14, deck 15-17, launch 11, 18-20, funeral 29-31 and 36,
+ejection 33, 34, barracks 35.
 
-1. `convert_midgame`: frames in use, scaled scripts.
-2. `scene.py`: the interpreter; subtitles; skip.
-3. Hook into `Game.ending` / the end-of-series path.
+**I. Secret Missions 2 specials.** In four missions the player flies a
+captured Dralthi. They can be flown, but without a cockpit (the view fills
+the screen), and the scenes that show the ship are left out: climbing in,
+fly-off, landing, death and ejection. PCSHIP.V05 is not converted. The disguise is missing as well: in the
+DOS game the Kilrathi ignore this ship until its guns hit one of theirs.
+Also missing: this campaign's radio lines (`comm2.wc`), two portraits, and
+the names above the lines of its two new pilots, whose heads are there.
 
-Done when: all eight scene variants of WC1 (MIDGAME.V00-V03, won and
-lost) play to completion headless; a reference interpreter on the
-unscaled data agrees with the device interpreter on every object's
-position at every step (scaled); screenshots of each animation's
-first and last frame are in `build/`.
+**J. More faithful flight** (table 4.10): the autopilot's outside view and
+its stricter conditions, the landing approach, capital ships that move and
+react (now they hold course), escort, defend and strike as in `brains.c`
+(simplified now), the
+Kilrathi aces with greeting and memory, the views to the sides and the
+rear, chase and missile camera, and the density of the asteroid fields.
+The difficulty has never been tuned against the original.
 
-## 5. Launch and landing (6.2) - PC - done
+**K. Saved games, simulator.** One saved game instead of the original's
+eight bunks; no training simulator (`src/trainsim.c`, songs 20-22).
 
-Transcribe `PlayScrambleHangarScene`, `scramble`, `LaunchPlayerShip`,
-`ShowCarrierLaunchSequence`, `landing` into scene scripts for the
-step 4 interpreter. Landing uses `world.damage_level()` for the
-canopy list and the deck crew's comment.
+## 11.3 Open: speed
 
-Done when: a full `wc1_selfplay.py` sortie shows hangar -> deck ->
-launch before the flight and landing after it, each skippable, each
-falling back to today's behaviour when its asset file is missing.
+With music the ThumbyColor draws 19 pictures a second (log of 2026-12-27;
+the cap is 25) and makes 9.3 to 9.7 of the 10 turns. The builds without
+any sound reached 24, at 300 MHz instead of 250.
 
-MET, with a different method: the scenes became direct verbatim ports
-of the C functions in `scramble.py` and `launchseq.py`, coordinates
-and frame lists transcribed and commented with their wc1-re symbols,
-instead of step-4 scripts (docs/06 6.2 "The first group,
-implemented"). A full `wc1_selfplay.py` sortie passes: hangar -> deck
--> door before the flight, fly-off -> landing after it, each skippable
-and each skipping to the old text behaviour when its asset file is
-missing; the harness counts each scene's picture and text pixels.
+- Not known: how much of it is the music. Fly the same mission with
+  `Music: off` and compare the `WC rate` lines.
+- Not measured: a fight with six ships or a capital ship close by.
+- The worst picture takes 240 to 250 ms. What it does is not known;
+  loading sprites and starting a song are the candidates.
 
-## 6. Death, ejection, medals, funeral, office, intro, endings - PC
+## 11.4 Open: checks nobody has made
 
-Same method, lower priority, one function at a time (table in 6.2).
+- **Secret Missions 1 and 2 on a device.** No log of them exists. On the
+  PC all their missions fly and all their conversations run.
+- **A campaign from the first to the last mission**, with one of the
+  endings. The tests take the missions one by one; no complete run is
+  known.
+- **Whether missions can be won.** `wc1_check.py` proves that they run.
+  Its simple pilot dies in most of them.
+- **Register log** of the music driver against wc1-re's for all 41 songs
+  (10.3). Six songs were compared by level and spectrum.
 
-Done for death, ejection, the stranded ending and the funeral:
-verbatim ports of `death_sequence`, `ejection_sequence`,
-`stranded_sequence` and `check_stranded` in `deathseq.py` and
-`ejectseq.py`, and of `funeral_sequence` with `funeral_player`,
-`funeral_wingman` and the constellation in `funeralseq.py` (docs/06
-6.2). Done for the intro and title: `Title_Sequence` with
-`DrawTitleLogo` and the picture-font `print_subtitle` in
-`titleseq.py` - the cinematic flying game.c's own title mission
-through world.py's physics (the canned sequences, the hazard chain,
-the explode-on-entry into the asteroid field), the eleven credits in
-the converted intro font. The menu is `ui.gfx_menu`, the one graphics
-menu shown at every start, on `ti4.wcs`' six button frames - three
-baked and three lettered with the intro font (docs/03 3.4); the full
-`wc1_selfplay.py` run passes including the title, photographing the
-five stage shots and the unified menu (docs/06 6.2).
-Medals, office, bar, barracks and endings not started.
+## 11.5 Risks
 
-Status update: the converter, shared FM renderer, menu sequencer and
-effect player now exist. Focused PC tests load every mapped out-of-flight
-track and produce non-zero PCM through pygame's mixer; FM flight effects
-also render non-zero PCM, and the uninstrumented self-play and mission
-checks pass. These are dummy-mixer/PCM checks, not proof of physical
-speaker audibility. Register-level comparison, full interactive audible-flow
-verification and the device measurements below remain open. The flight
-has music since December 2026.
+| Risk | Why it matters | What to do |
+|------|----------------|------------|
+| RAM in flight | 27 KB are free with music (12.1). The radio with its portraits, and the planets, come on top | draw through the frame cache, read lines by `seek`; 12.6 lists the levers |
+| Picture rate | 19 of 25 (11.3) | measure before and after every package that draws or runs in flight |
+| Flash | assets 5.2 MB of 16 MB, which all games share; what is missing adds about 0.5 MB | convert only the frames in use |
+| Pictures nobody has looked at | several entries of table 2.4 are inferred from the code | export and view them first |
 
-## 7. Sound: sequencer and driver (chapters 8, 10) - PC
+## 11.6 Conventions
 
-1. Converter: `mus.wc`, `tim.wc`, effect table, percussion tables.
-2. `ofx_seq`: port of the sequencer and driver layers.
-3. Host harness from wc1-re that logs OPL register writes;
-   comparison test.
-4. `ofx_ref.py`: numpy synthesiser; render all songs to WAV.
-
-Done when: register logs are identical for all 41 songs over their
-first full loop, and for three songs with a `leave` command at a
-scripted time; the WAVs sound like the DOS game (compare with wc1-re
-running your DOS data: it plays these songs through the same driver).
-
-## 8. Sound on the device (chapter 10) - device
-
-Measure the FM renderer on the device, check the late-sample counter,
-and verify phase-owned module unloading and RAM use. Music and the
-original flight effects are implemented, in flight as well.
-
-Done when: music and flight effects run at a steady frame
-rate, the late-sample counter stays at zero through a dogfight, and the
-original effects pass the device checks without exceeding the memory
-budget.
-
-## 9. Gameplay fidelity
-
-Independent of the above, from 4.10: missile lock-on (with its tones,
-once sound exists), landing approach, real asteroid and mine fields,
-Kilrathi aces (names, taunts, persistence), the other cockpit views,
-the damage display, difficulty tuning against the original. Each is
-a port of a named wc1-re function.
-
-## Risks and unknowns
-
-| Risk | Why it matters | How to retire it |
-|------|----------------|------------------|
-| Frame rate on the device is unmeasured | every feature assumes headroom | step 0 |
-| Free RAM is short | 63 KB free in flight, 88 KB in the menus (measured); heads need about 15 KB, music about 40 KB in its small variant | chapter 12.7 goes through each planned feature; 12.6 lists the levers |
-| viper FM may be too slow | decides the whole audio design | 10.9 before writing the synth; fallbacks in 10.10 |
-| Core 1 stalls during flash writes or collection | audible gaps | 10.9 (c); write files only in menus |
-| Flash budget | 16 MB shared; assets today 4.4 MB; the scene art still unconverted is about 0.7 MB more uncompressed | convert only frames that are used; halve animation frame counts |
-| Descriptions of art not looked at | several "what the frames show" entries in 2.4 are inferred from code | export and view before converting |
-
-## Conventions for whoever continues
-
-- One feature, one asset file, one fallback: a missing file must
-  leave the game playable (that is how text-only conversations and
-  placeholder sounds coexist with the originals later).
-- Put every table copied from wc1-re into `tool/wc1/tables.py` with a
-  comment naming the source file and symbol.
-- New converted formats get a 4-byte magic with a version digit and a
-  paragraph in chapter 3.
-- When something in these chapters turns out wrong, fix the chapter
-  in the same change. The marks [src] / [data] / [guess] are there so
-  that a reader knows which statements were only believed.
+- One feature, one asset file, one fallback: a missing file must leave the
+  game playable.
+- Put tables copied from wc1-re into `tool/wc1/tables.py`, with source
+  file and symbol. Coordinates of a hard-coded scene go into its module,
+  each constant with its symbol.
+- New formats get a 4-byte magic with a version digit and an entry in
+  chapter 3.
+- Refer to the port's code by function, not by line. The lines move with
+  every change; the line numbers in these chapters are wc1-re's.
+- When a package is finished: move it to 11.1, correct its chapter, the
+  table in `README.md` and the lists in `../README.md`, all in the same
+  change.

@@ -1,8 +1,12 @@
 # 7. The radio
 
-State today: `flight.comm` offers four orders and a landing request;
-`Brain.message` shows one of four made-up lines for the wingman.
-`comm.wc` (a byte copy of COMMUNIC.DAT) is on the device and unused.
+State today: `Flight.comm` offers four orders and a landing request;
+`Brain.message` shows one of four made-up lines for the wingman ("I need
+help!", "Got one!", "You are hit hard!", "Roger."), called with the
+numbers of the original's messages. `comm.wc` and `comm2.wc`, byte copies
+of COMMUNIC.DAT and COMMSM2.DAT, are on the device and nothing reads them.
+This is package A of chapter 11, the largest open one; the chapter
+describes the original and how to port it.
 
 The original system is small and worth porting whole: a message
 table, a queue with one slot per ship, about fifteen places that post
@@ -178,7 +182,8 @@ Secret Missions 2 takes two portraits from `WINGMEN1.VGA` [src].
 
 **Converter**
 
-- `comm.wc` exists. Nothing to add for text.
+- `comm.wc` and, for Secret Missions 2, `comm2.wc` exist. Nothing to add
+  for text.
 - `convert_portraits`: compose background + overlay on the PC for
   frames 0-2 of each of the 9 speakers (8 wingmen + Kilrathi), plus
   the two bare backgrounds and static; scale to the size of the
@@ -205,6 +210,8 @@ Secret Missions 2 takes two portraits from `WINGMEN1.VGA` [src].
 3. `Flight.comm`: rebuild as the two-step menu with the conditions of
    7.4 and route choices through a `request(ship, command)` port.
    The four existing orders map to commands 7, 9, 1, 12.
+   Memory: 27 KB are free in flight with music (12.1). Read the lines by
+   `seek`, not the table, and draw the portraits through the frame cache.
 4. Taunts need Kilrathi `acShipRating` to be honoured for aces (the
    mission data has it; the port reads it as `ob.rating`).
 
@@ -216,10 +223,10 @@ original line is 79 characters plus the speaker prefix - check that
 each personality and asserts a non-empty line is displayed; and one
 that walks every menu state.
 
-## 7.7 Open points
+## 7.7 Not settled
 
 - Radio speech does not exist in the DOS game. wc1-re can play
-  user-supplied recordings (`src/sdl/speech.c`); out of scope here.
+  user-supplied recordings (`src/port/audio/speech.c`); out of scope here.
 - `pCommStaticShape` is drawn with frame index 2 for a dying Kilrathi
   although the section has two frames [src, data]; what the original
   shows then was not checked.

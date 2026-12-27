@@ -26,7 +26,8 @@ minus one. [data] `wc1_inspect.py WING files`:
 So `FetchDiskPacketRetrying(6, 3, 0)` in wc1-re reads section 3 of
 TALKING.VGA. The Secret Missions add files that wc1-re addresses as
 logical 52 / 61 / 62 (MODULE / CAMP / BRIEFING `.001`), 80
-(TALKING1.VGA), 83 (WINGMEN1.VGA) and further MIDGAME files [src]; a
+(TALKING1.VGA), 83 (WINGMEN1.VGA), 75 (TITLE1.VGA) and further MIDGAME
+files [src]; a
 plain WC1 `INSTALL.DAT` does not list all of them, so open those by
 name.
 
@@ -36,7 +37,7 @@ name.
 ## 2.2 The packet archive
 
 Nearly every file is one container format (`tool/wc1/packet.py`,
-wc1-re `src/sdl/resources.c`):
+wc1-re `src/port/game/resources.c`):
 
 ```
 u32  file size
@@ -87,8 +88,8 @@ spot through conversion.
 Colours are indices into the 256-colour palette `GAME.PAL` (an IFF
 stub; the 768 RGB bytes start at offset 0x30, 8 bits per component).
 Scenes change palette entries at run time for fades and for the
-cockpit-light effects; the port ignores that so far and uses the base
-palette everywhere.
+cockpit-light effects. The port uses the base palette everywhere and
+fades by dimming the picture (6.3).
 
 The screen is 320 x 200 with **non-square pixels** (it filled a 4:3
 monitor, so a pixel is 1.2 times taller than wide). All coordinates in
@@ -106,7 +107,7 @@ wc1-re are in that space.
 | SHIP.Vnn | 0-36 | capital ship, one view per section | same |
 | SHIPTYPE.V29 | 0 | missiles | |
 | OBJECTS.VGA | 0-17 | thrusters, 3 explosions, debris, bolts, sparks, rock, jump flash, mine, 2 asteroids | flight |
-| PCSHIP.V0n | 0-3 | cockpit front / left / right / rear, 320x200 | `aCockpitPrimaryResources` |
+| PCSHIP.V0n (0 Hornet, 1 Rapier, 2 Scimitar, 3 Raptor, 5 the Dralthi of Secret Missions 2; 4 has only a front view) | 0-3 | cockpit front / left / right / rear, 320x200 | `aCockpitPrimaryResources` |
 | | 4 | the pilot in the cockpit (4 frames) | `pCockpitPilotShape` |
 | | 5 | cockpit part shown during ejection | `ejection_sequence` |
 | | 6 | cockpit geometry (not a shape) | view window, instrument positions |
@@ -117,7 +118,9 @@ wc1-re are in that space.
 | | 1, 2 | in-flight computer screen, nav map symbols | `src/nav.c` |
 | | 4, 5 | indicator lights, cockpit explosion (8 frames) | `pCockpitIndicatorShape`, `pCockpitExplosionShape` |
 | | 6, 7 | backdrops for the chase and rear views | `pCinematicViewBackdropPtr`, `pLogicRearViewBackdropPtr` |
-| PLANETS.VGA | 0-11 | stars (38 frames) and planets | `init_constellation` |
+| PLANETS.VGA | 0 | stars (38 frames) | `init_constellation` |
+| | 1-11 | planets, suns and nebulae of the sky, see 2.7 | `InitializeConstellationObject` |
+| PLANETS1.VGA | 0-15 | the same for Secret Missions 2 | |
 | TALKING.VGA | 0-10 | talking heads, 21 frames each | `LoadFace` (chapter 5) |
 | | 11 | conversation overlay, 2 frames | `CloseTalk` |
 | WINGMEN.VGA | 0-11 | radio portraits | `LoadCommPortraitShape` (chapter 7) |
@@ -141,15 +144,18 @@ wc1-re are in that space.
 | | 3 | pilot hand on the stick (18 frames) | `pCurrentPilotHandShapePtr` |
 | TITLE.VGA | 0, 1, 4 | intro: logo, big font, text | `Title_Sequence` |
 | | 5 | title and ending pictures (18 frames, 320x200) | title, `ShowCampaignVictorySequence` |
-| | 2, 3, 16, 17 | endings | `ShowTigerClawEscapeScene`, `ShowTheEndScreen` |
+| | 2, 3, 17 | endings | `ShowTigerClawEscapeScene`, `ShowTheEndScreen` |
+| | 3, 6-17 | Origin FX intro: Earth, orchestra, logo, fireworks | `SdlPlayDosStartupIntro` |
+| TITLE1.VGA | 0, 1 | menu and a poster of Secret Missions 2 | `Title_Sequence`, `BarracksScreen` |
 | MIDGAME.Vnn | 0, 3, 4 | cutscene sprites | chapter 6 |
 | SERIES.VGA | 0 | the campaign tree picture | |
 | ARROW.VGA | 0 | mouse pointers | |
 
 Which function fetches which section is read from the source. The
-short descriptions of *what* the frames show were checked by eye only
-for TALKING, WINGMEN, the ships, cockpits and effects; the others are
-inferred from the function that uses them. Export a section with
+short descriptions of *what* the frames show were checked by eye for
+everything the port shows, and for WINGMEN; the others (medals, office,
+bar pilots, endings, planets) are inferred from the function that uses
+them. Export a section with
 `wc1_inspect.py WING shape FILE N --png DIR` before building on a
 description.
 
@@ -203,9 +209,19 @@ Section 1 holds one 0x5A-byte record per series (1-based) [data]:
 `sequence` selects the "Meanwhile..." animation (chapter 6): in WC1
 series 2-3 use scene 0, 4-6 scene 1, 7-8 scene 2, 9-11 scene 3; 0x40
 (series 12) is the victory ending, 0x41 (series 13) the retreat
-ending; series 1 has 0xFF, none [data]. Sections 0 and 2 are small
-tables (416 and 104 bytes) that the port does not read and that were
-not analysed.
+ending; series 1 has 0xFF, none [data].
+
+The port does not read the other two sections yet:
+
+- **Section 0** (416 bytes = 13 series x 4 x 8), the sky of each star
+  system: four records of `i16 picture, yaw, pitch, roll`, in degrees;
+  picture -1 is none, n is section n + 1 of PLANETS.VGA, from 12 on
+  section n - 12 of PLANETS1.VGA [src `init_constellation`,
+  `InitializeConstellationObject`; data].
+- **Section 2** (104 bytes = 13 series x 4 missions x 2), who sits in the
+  bar: two `i8` pilot numbers, -1 = the seat is empty. The first pilot has
+  conversation 4, the second conversation 3 [src `RecRoom`; data, by the
+  speakers of all 76 missions].
 
 ## 2.8 Conversations: BRIEFING.00x
 
@@ -228,6 +244,9 @@ scene:    13-byte records until shot == -2
 text:     NUL-terminated strings; all offsets are relative to the
           text base
 ```
+
+Series 0 holds no mission. Its packets are the funeral (0), the colonel's
+office (1) and the medal ceremony (2) [src].
 
 WC1 has 56 slots and 2,885 records; the two expansions 1,257 and
 1,268 [data]. Lines are at most about 130 characters. Tokens in the
@@ -272,10 +291,11 @@ weapon statistics, hardpoints, the 62-direction view tables, formation
 offsets, every AI table, pilot names and ranks, the player's damage
 table, conversation colours, the talking-head origins and the
 phoneme table (`TALKING_HEAD_ORIGINS`, `SM2_HEAD_ORIGINS`,
-`MOUTH_FRAMES_BY_PHONEME`; chapter 5 plays them in `talk.py`).
+`MOUTH_FRAMES_BY_PHONEME`; chapter 5 plays them in `talk.py`). The
+sound-effect records and the percussion maps are in `tool/wc1/audio.py`
+and `wcaudio.py`.
 The hard-coded cutscene coordinates were transcribed straight into
 the scene modules instead: `scramble.py`, `launchseq.py`,
 `deathseq.py`, `ejectseq.py`, each constant commented with its
-wc1-re symbol. Still to be copied when their features are built (all
-in wc1-re, with file names in the later chapters): the sound-effect
-records, percussion maps, Kilrathi ace names.
+wc1-re symbol. Still to be copied when the radio is built: the names of
+the Kilrathi aces and the texts of its menu.

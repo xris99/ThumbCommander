@@ -8,16 +8,21 @@ before you change it.
 ## 4.1 The outer loop (MainGame.py)
 
 ```
-title -> main menu (new / continue / campaign / options)
+Origin FX intro -> title -> main menu (continue / new campaign / options / exit)
   loop:
-    carrier menu:  rec room (bar talk, kill board) | barracks (record, save) | fly
-    fly:  briefing  ->  mission plan  ->  flight  ->  debriefing
-          ->  mission report  ->  campaign update  ->  (ending)
+    carrier menu:  briefing | rec room | kill board | service record | options | save and exit
+    briefing -> hangar, deck, launch -> flight
+      landed:   fly-off, landing -> debriefing
+      ejected:  ejection -> a text page
+      both:     -> (funeral of the wingman) -> mission report
+                -> ("Meanwhile..." after a series) -> (ending)
+      dead:     death, own funeral -> carrier menu
 ```
 
-In the original each arrow is a scene with art and music (chapter 6
-lists them). The port shows a menu, the conversation text over a
-static picture, and text pages.
+A dead pilot's mission does not count and can be flown again, and so can
+one that ends stranded in space (ejected with the carrier lost). Medals,
+promotions, transfers and the endings are text pages; so are the kill board
+and the service record. In the original they are scenes (chapters 6 and 11).
 
 `campaign.State` is the saved game (`wc_save.json`): campaign, series,
 mission, ship, rank, kills, medals, badges, score, wingman deaths and
@@ -41,8 +46,9 @@ After every mission (`PostMission` + `UpdateSeries` ->
   costs a point (and the first ejection earns the Golden Sun);
 - the mission's medal is awarded if the medal score reaches the value
   in `CAMP.00x` (losing your wingman lowers the score used);
-- wingmen who died stay dead: their bar seat is empty and conversation
-  branches test for it.
+- wingmen who died stay dead and conversation branches test for it. In
+  the original their seat in the bar stays empty; the port's bar does not
+  look yet (11.2 F).
 
 Mission score is the sum of the per-objective scores of the objectives
 achieved (16 score bytes per mission in `CAMP.00x`), computed by
@@ -51,7 +57,7 @@ achieved (16 score bytes per mission in `CAMP.00x`), computed by
 
 ## 4.3 A mission as data
 
-A mission (chapter 2.6) is 16 nav points, 16 objectives and 32 ships.
+A mission (2.6) is 16 nav points, 16 objectives and 32 ships.
 The ships are not all present at once: each nav point lists up to ten
 ship records that exist *there*.
 
@@ -126,8 +132,11 @@ The port separates the two rates (`flight.Flight.frame`):
 `flight.PACE = False` gives the old behaviour, a turn per call of
 `frame()`; the test tools set it so that their results do not depend
 on the speed of the PC. After a flight the log has one line,
-`WC rate pictures/s 24.4 turns/s 9.8 slow 7 worst 100ms sound 0`; if the second number is below
-the chosen rate, the device does not manage a turn in `turn_ms`.
+`WC rate pictures/s 19.3 turns/s 9.7 slow 1886 worst 248ms sound 1 music 1`;
+if the second number is below the chosen rate, the device does not manage
+a turn in `turn_ms`. `slow` counts frames over 50 ms, `worst` is the
+longest frame, pauses not counted. (This one is from the device, a flight
+with music; 11.3 says what is known about the speed.)
 
 Why back and not ahead: the first version carried the view *forward*
 by the current rates and velocities. Every change of a rate (the stick
@@ -146,9 +155,6 @@ outside the view cone *and* it is small for its distance
 (`radius * 3 < dist`), and the off-screen margin grows with its
 projected size (`100 + FX * radius / vz`). Before, a carrier alongside
 vanished while its hull still filled half the picture.
-
-The `WC rate` line also gives `slow` (frames over 50 ms) and `worst`
-(the longest frame in ms, flight computer pauses not counted).
 
 ### 4.4.2 Space dust and stars (`sky.py`)
 
@@ -222,9 +228,10 @@ friend-or-foe picks the nearest ship of the other side by itself.
 3. what is left after armour is **internal damage**: for AI ships a
    table of systems that can fail (`internal_damage`), for the player
    the original's separate table (`your_internal_damage`, with the
-   `PLAYER_DAMAGE_SYSTEMS` rows) that breaks guns, shields, the
-   computer, the ejection seat and so on, and can wound the pilot
-   (`pilot_hit`, four hits kill);
+   `PLAYER_DAMAGE_SYSTEMS` rows) that breaks guns, shields, engine, power
+   plant and tanks, and can wound the pilot (`pilot_hit`, four hits kill).
+   Damage to the ejection system, targeting, autopilot, computer and radio
+   is only reported so far (11.2 E);
 4. a ship whose core is gone starts dying (`SM_DYING`), tumbles, then
    `explode` spawns the explosion, a shock wave that damages neighbours,
    and scores the kill (`score_for_kill`). Eight turns later the wreck
@@ -318,16 +325,18 @@ side.
   the picture. `tool/wc1_check.py` measures it: the share of sprites that
   point where the ship is heading. `wcgfx.blit_rs` is the rotate-and-scale blitter (viper).
 - The cockpit is a 128x96 indexed overlay with a see-through window;
-  radar, shield / armour display, target display and the text line are
-  drawn on top. Speeds, energy, fuel and missile count moved from the
+  radar, shield / armour display, target display, the pilot's hand on the
+  stick (6.2) and the text line are drawn on top. Speeds, energy, fuel and missile count moved from the
   cockpit art into the two 16-row bars.
 
 ## 4.8 Controls and the flight computer
 
 D-pad pitch / yaw; A guns; B tap missile; B + Up next target; B + Down
-autopilot; B + Left / Right roll; RB / LB speed; LB + RB afterburner;
-MENU opens the flight computer (autopilot, nav map, communications,
-weapon selection, cockpit on / off, eject).
+autopilot; B + Left / Right roll; RB / LB speed; B + LB afterburner;
+B + RB eject; MENU opens the flight computer (autopilot, nav map,
+communications, guns, missiles, cockpit on / off, music on / off, eject,
+abort). These are the defaults: `wckeys.py` holds the map, `options.py`
+edits it, `keymap.json` keeps it.
 
 Autopilot (`autopilot_ok`, `autopilot`) is refused with enemies or
 hazards nearby; otherwise it takes the flight to a short way out from the
@@ -378,34 +387,45 @@ For each record it evaluates the branch tests (`ParseTests`, codes
 1-38: objective achieved, kills at least N, wingman alive, rank,
 medal awarded, ...), and either jumps to another record or shows the
 line: tokens expanded (`AddPCName`), text in the record's colour,
-speaker name taken from the shot number. Shot 4 shows the nav map.
-The mouth and face strings and the shot types are read and ignored -
-chapter 5 is about using them.
+speaker name taken from the text colour, which is the number of the
+speaker. The shot decides the picture: a talking head with moving lips and
+eyes, a room (`roomseq.py`), or the nav map with the point in question
+marked. A line ends by itself. Chapter 5 has all of it.
 
 ## 4.10 What is simplified, and where the original is
 
+The letters are the packages of chapter 11.
+
 | Port | Original | wc1-re |
 |------|----------|--------|
-| autopilot: no picture of the journey; stops with enemies within 10000 | fly-by camera, formation shots; stops with enemies within 16000 or any other ship within 4000 | `src/auto.c` |
-| landing: fly into the carrier with clearance | approach from the front, request, landing cutscene | `src/targ.c`, `cutscene.c landing` |
-| missiles track without waiting | lock-on time, lock tone, IR vs image lock | `src/cockpt.c decrement_lock_time` |
-| asteroid / mine fields: rocks spawned in front of the player, drifting +-3, recycled past 4300; the fields themselves are faithful - registered with their nav point (radius = speed + 3000, at most seven), activated by proximity (radius + 4300), one spawn attempt per turn likelier the faster the player flies (215 vs speed + 30), cap 12 because the slots are shared with weapons | rocks aimed ahead by travel time, density from the field ship's pilot, Kilrathi nearby freezing the rocks, mines closing at 20 | `src/winmain.c`, `src/mission.c` |
-| capital ships: route + turrets | plus launch bays, flak patterns | `src/brains.c`, `src/logic.c` |
-| radio: 4 orders, stock replies | full menus, taunts, all 11 message kinds | chapter 7 |
-| Kilrathi aces: ordinary pilots with the ace tables | named, taunt, tracked across missions | `src/comm.c`, `src/mission.c` |
-| one camera (cockpit front) | left / right / rear views, chase, missile camera | `src/view.c` |
-| damage display: bars | cockpit damage art, flickering displays | `src/damage.c`, `src/cockpt.c` |
-| difficulty | untuned: the test bot dies in most missions it does not win quickly | - |
-| no training simulator | | `src/trainsim.c` |
+| missiles track without waiting (B) | lock-on time, lock tone, heat vs image lock | `src/cockpt.c decrement_lock_time` |
+| own systems: damage to ejection system, targeting, autopilot, computer and radio has no effect, a damaged power plant does not slow the recharging; shown as text and bars (E) | instruments fail at random, the ejection can fail; cockpit damage art, list of damaged systems | `src/cockpt.c malf`, `src/ship.c`, `src/damage.c` |
+| sky: stars and dust (G) | plus up to four planets, suns or nebulae per star system | `src/logic.c init_constellation` |
+| autopilot: no picture of the journey; stops with enemies within 10000 (J) | fly-by camera, formation shots; stops with enemies within 16000 or any other ship within 4000 | `src/auto.c` |
+| landing: fly into the carrier with clearance, from any side (J) | approach from the front, on request | `src/targ.c` |
+| asteroid / mine fields: rocks spawned in front of the player, drifting +-3, recycled past 4300; the fields themselves are faithful - registered with their nav point (radius = speed + 3000, at most seven), activated by proximity (radius + 4300), one spawn attempt per turn likelier the faster the player flies (215 vs speed + 30), cap 12 because the slots are shared with weapons (J) | rocks aimed ahead by travel time, density from the field ship's pilot, Kilrathi nearby freezing the rocks, mines closing at 20 | `src/winmain.c`, `src/mission.c` |
+| ships with orders to escort, defend or strike: one routine for the first two, simple rules (J) | separate state machines | `src/brains.c escort_mission`, `strike_mission`, `defend_mission` |
+| capital ships hold course and work their turrets (J) | they circle their nav point, warships slow down to fire, tankers speed up and turn on an attacker, the Kilrathi base rotates | `src/brains.c capital_ship_intelligence` |
+| Kilrathi aces: ordinary pilots with the ace tables (A, J) | named, taunt, tracked across missions | `src/comm.c`, `src/mission.c` |
+| radio: 4 orders, stock replies (A) | full menus, taunts, all 11 message kinds | chapter 7 |
+| one camera, cockpit front (J) | left / right / rear views, chase, missile camera | `src/view.c` |
+| difficulty untuned: the test bot dies in most missions it does not win quickly (J) | - | - |
+| one saved game (K) | eight, the bunks of the barracks | `src/barracks.c` |
+| no training simulator (K) | | `src/trainsim.c` |
+| Secret Missions 2, four missions in a Dralthi: no cockpit, most scenes missing, no disguise (I) | the Kilrathi ignore the ship until its guns hit one of theirs | `src/port/game/campaign.c` |
 
 ## 4.11 Checks
 
 - `tool/wc1_selfplay.py [--seed N]` drives the real buttons from the
-  title through briefing, a full sortie, landing and the save, and
-  writes screenshots to `build/wc1_selfplay/`. Passes on seeds 1-5.
+  intro through briefing, a full sortie, landing and the save, then plays
+  death, ejection, funeral and one "Meanwhile" scene, and writes
+  screenshots to `build/wc1_selfplay/`. Seeds 1-3 pass.
 - `tool/wc1_check.py -v` loads and flies every mission of every
   converted campaign with a simple bot: 76 missions, no crash. It
   proves that data loads and the simulation survives, not that a
-  mission is winnable.
+  mission is winnable. It also tests the direction of the ship pictures,
+  an escort, three ambushes, the rules of the flight music, and that every
+  conversation runs to its end without a key.
 
-Neither can see timing, memory or sound. Those need a device.
+Neither can see speed, memory or how it sounds. Those need a device; its
+log lines are explained in 4.4.1 and 12.5.

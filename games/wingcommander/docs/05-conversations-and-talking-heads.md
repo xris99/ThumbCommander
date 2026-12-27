@@ -1,12 +1,12 @@
 # 5. Conversations and talking heads
 
-State today: `talk.py` plays every conversation with branches,
-tokens, colours and the nav map, **and shows the talking heads of
-shots 20-30**: character switch and close-up backdrop on the talker,
-head, mouth and eye patches, lip sync and eye animation driven by
-time (`load_face`, `long_talk`, `close_talk`). `roomseq.py` shows the
-room shots of a briefing and a debriefing (5.9). The medal shots (6-8,
-16) remain text-only.
+State today: `talk.py` plays every conversation with branches, tokens,
+colours and the nav map, with the talking heads of shots 20-32: head,
+close-up backdrop, lip sync and eye animation driven by time. `roomseq.py`
+shows the room shots of a briefing and a debriefing (5.9), `funeralseq.py`
+those of the funeral (6.2). Lines go on by themselves. Open are the medal
+shots (6-8, 16), the colonel's office and the bar seen as a room (packages
+C and F of chapter 11).
 
 Source: `SceneDirector` and the shot functions in wc1-re
 `src/screens.c`; `LoadFace`, `LongTalk`, `CloseTalk`, `CloseLook`,
@@ -69,14 +69,14 @@ How often each occurs in WC1's 2,885 records is in the last column
 | 11 | debriefing long shot, colonel lip-synced | `CloseLook` | 250 |
 | 17 | funeral, wingman | `funeral_wingman` | 8 |
 | 20-30 | **talking head**, face = shot - 20 | `LoadFace` + `LongTalk` | 1,920 |
-| 31, 32 | faces 11, 12 (Secret Missions 2 only) | | |
+| 31, 32 | faces 11, 12 (Secret Missions 2 only) | `LoadFace` + `LongTalk` | - |
 | 50-59 | scripted animation n = shot - 50 (only in MIDGAME scenes) | `PlaySceneAnimation` | chapter 6 |
 
-Two thirds of all lines are talking heads. Ten of the remaining
-functions are short, hard-coded scenes in `src/screens.c` (lines
-~600-930 and ~1470-1580): each draws a backdrop frame plus a few
-sprites at fixed coordinates and waits. Port them like the hard-coded
-cutscenes of chapter 6.
+Two thirds of all lines are talking heads. The functions of the other
+shots are short, hard-coded scenes in `src/screens.c` (lines ~600-930 and
+~1470-1580): each draws a backdrop frame plus a few sprites at fixed
+coordinates and waits. `roomseq.py` has those of the briefing and the
+debriefing.
 
 Faces [src, data]:
 
@@ -88,9 +88,6 @@ Faces [src, data]:
 | 3 | Bossman | 92 | | 9 | the player | 275 |
 | 4 | Iceman | 95 | | 10 | Shotglass (barman) | 232 |
 | 5 | Angel | 68 | | 11, 12 | SM2: Doomsday, Jazz (TALKING1.VGA) | |
-
-If flash is tight, Halcyon, the player and Shotglass alone cover 62 %
-of the talking-head lines.
 
 ## 5.3 What a face is made of
 
@@ -159,8 +156,8 @@ debriefing, three bar (plus two more briefing frames for characters
 
 The port's static pictures (`brief_128_61`, `debrief_128_61`,
 `bar_128_61`) are frame 0 of BRIEFING.VGA 0 / 6 and RECROOM.VGA 0 -
-the *room*, not the close-up backdrops above. Those arrived as
-`bdrop.wc` ('WBD1'): 128 x 62 indexed frames keyed by scene kind *
+the *room*, not the close-up backdrops above; they are what shows when a
+room shot cannot be drawn. The close-ups are in `bdrop.wc` ('WBD1'): 128 x 62 indexed frames keyed by scene kind *
 16 + conversation character, star-field frames flagged, read one
 seek at a time (`wcdata.Backdrops`, 3.2).
 
@@ -233,14 +230,14 @@ original's 124 ms. `duration` stays in 1/60 s
 (`SetMultimediaTimerCallback`). On the ThumbyColor, drive both from
 `time.ticks_ms()`: one tick = 124 ms, `duration * 1000 // 60` ms
 after the line. With no speech, the mouth finishes long before a
-reader does, so also wait for a button, as `talk.py` does now.
+reader does, so a line stays at least as long as it takes to read (5.9).
 
 The podium shots reuse the mouth list without a head [src
 `CloseLook`]: shot 2 draws frame `mouth` of BRIEFING.VGA 2 at
 (225, 34); shot 11 draws frame `mouth + 17` of the debriefing shape at
 (`nDebriefingPodiumX`, 53).
 
-## 5.6 Extraction plan
+## 5.6 Extraction (`convert_heads`)
 
 Do not scale the 21 frames independently: after resampling to 40 % /
 48 %, separately rounded hot spots put the mouth up to a pixel off the
@@ -262,12 +259,12 @@ Patches cut from the *composited and scaled* picture line up exactly
 and can be opaque rectangles (no transparency test when drawing). The
 head keeps index 0 = transparent so the backdrop shows around it.
 
-Built as proposed (3.2), with one deviation: the head is not cropped
+One deviation: the head is not cropped
 to its bounding box. The converter keeps the whole 128 x 62 picture
 with index 0 transparent - the original draws the head at (0, 0)
 anyway, and the backdrop shows around it. The patches are cut from
 the composited and scaled picture exactly as planned. File
-`head<NN>.wc` (`wc1_convert.py:656-663`):
+`head<NN>.wc`:
 
 ```
 4s  'WCH1'
@@ -289,55 +286,47 @@ finds.
 Measured for WC1 at screen scale: a head's bounding box is about
 70 x 60 pixels, a mouth patch about 22 x 21, an eye patch about
 33 x 14; **11 to 16 KB per face** [data, computed from frame sizes].
-The composite method added little: the thirteen WC1 faces measure
+The composite method added little: the thirteen faces measure
 13,382 to 18,002 bytes each, 196 KB together [data, the built
 files]. One face fits RAM comfortably (about 15 KB); `load_face`
 drops the previous head and reads the new file into the
-conversation's own heap (talk.py:491-521, wcdata.py:422,
+conversation's own heap (`Talk.load_face`, `wcdata.Head`,
 cmpgn.c:258-274). `Game.talk` pops the flight code before it
 imports the conversation, so the head's block-sized ask lands in
 room that was just swept clean (docs/12 12.2). Each head change
 collects the dropped face back into the heap before the new file is
-read, so exactly one head's block is ever live (talk.py:499-500,
-docs/12 12.1's device log 2026-11-27); a face whose block cannot be
-claimed shows text only instead of failing the conversation.
+read, so exactly one head's block is ever live (docs/12 12.1, the
+device log of 2026-11-27); a face whose block cannot be
+claimed shows text only instead of failing the conversation, and says so
+in the log (`talk: no face N`).
 
-Backdrops: seven 128 x 62 pictures as `.COL.bin` (16 KB each) or as
-palette indices (8 KB each). Indices are better here: the head is
-indexed too, and one `wcgfx.blit_indexed` path can draw both.
+Backdrops are 128 x 62 pictures as palette indices, 8 KB each: the head is
+indexed too, and one `wcgfx.blit_indexed` path draws both.
 
-The star field behind Shotglass can be a fixed pattern in the first
-version; the original animates PLANETS.VGA stars
+The star field behind Shotglass is a fixed pattern, baked into the
+backdrop; the original animates PLANETS.VGA stars
 (`InitializeConstellationField`).
 
-## 5.7 Runtime plan (talk.py)
+## 5.7 At run time (talk.py)
 
-1. Implemented (talk.py:384-387): `Talk.run` calls `load_face(kind -
-   20)` when shot 20-32 changes the face; the `speaker` logic for the
-   name line stayed at talk.py:393-404.
-2. Implemented: `parse_mouth` (talk.py:35-71) and `parse_face`
-   (talk.py:74-112) build bytearrays of 4-byte (frame, ticks) pairs
-   closed by a -1 sentinel; ticks are 16 bits because `$100` is
-   common and larger values occur. The longest lists in WC1 are 73
+1. `Talk.run` calls `load_face(shot - 20)` when a shot 20-32 changes the
+   face.
+2. `parse_mouth` and `parse_face` build bytearrays of 4-byte (frame,
+   ticks) pairs closed by a -1 sentinel; ticks are 16 bits because `$100`
+   is common and larger values occur. The longest lists in WC1 are 73
    mouth commands and 13 face commands [data].
-3. Implemented: `long_talk` (talk.py:560-645) steps both cursors by
-   elapsed time - one pass per 62 ms (`STEP_MS`, talk.py:33) - and
-   `close_talk` (talk.py:482-543) redraws the whole composite each
-   pass: backdrop, head, eye patch, mouth patch, overlay. Redrawing
-   only the changed rectangles was the first plan; full blits cost
-   the same because the patches are rectangles cut from the head,
-   and the original redraws every pass as well (`nFrameSkip` is 1,
-   init.c:202).
-4. Implemented: `close_talk` draws backdrop, head, patches, overlay
-   in that order; the text below row 77 is untouched during the
-   animation.
-5. Implemented: a missing `head<NN>.wc` falls back to the text-only
-   path (talk.py:471-476), a missing `bdrop.wc` leaves the backdrop
-   black (talk.py:452-460).
+3. `long_talk` steps both cursors by elapsed time, one pass per 62 ms
+   (`STEP_MS`), and `close_talk` redraws the whole composite each pass:
+   backdrop, head, eye patch, mouth patch, overlay. Redrawing only the
+   changed rectangles was the first plan; full blits cost the same because
+   the patches are rectangles cut from the head, and the original redraws
+   every pass as well (`nFrameSkip` is 1, init.c:202).
+4. The text below row 77 is untouched during the animation.
+5. A missing `head<NN>.wc` falls back to the text-only path, a missing
+   `bdrop.wc` leaves the backdrop black.
 
 Screen layout: the picture area is rows 16-111 (96 rows). A 128 x 62
-conversation picture leaves 34 rows for text inside the picture area,
-as today.
+conversation picture leaves 34 rows for text inside the picture area.
 
 Test: `tool/wc1_heads.py` checks every `head<NN>.wc` and `bdrop.wc` -
 header, patch rectangles, file size, transparent border, visible
@@ -347,25 +336,26 @@ it shows and asserts rows 16-77 of the picture are not black; after
 the sortie it plays one scripted cutscene through `scene.show` (scene
 2 variant 1, five subtitle records) and asserts the same for the
 picture and for the subtitle rows. `--preview` writes a sheet per
-face: the base plus all ten mouth and eye states
-(`wc1_convert.py:751-763`) - origin errors are obvious there.
+face: the base plus all ten mouth and eye states - origin errors are
+obvious there.
 
-## 5.8 Open points
+## 5.8 Special cases
 
-- RESOLVED. Characters 5 and 6 are the two eulogy speakers of the
-  funeral. Their special shape is fetched in `funeral_sequence`
-  (`cutscene.c:1166-1167`): BRIEFING.VGA section 9, the funeral art,
-  already converted as `fun.wcs` - character 5 draws frame 10 alone
-  (`cmpgn.c:463-467`), character 6 frames 10 and 11 (`:468-473`), both
-  at the scene viewport's (0, 0) with the hot spot at the viewport's
-  corner; on the device that is (-hx, 16 - hy), clipped to rows
-  16..78. `Talk.close_talk` draws them (`talk.py:580-595`). The
-  overlay (0x40) was ported earlier: TALKING.VGA section 11, frame
-  min(face, 1) at (0, 0) (`cmpgn.c:458-461`; `talk.py:554-557`).
-- Conversation text colours: the 12-entry table is already in
-  `ai.wc`; Secret Missions 2 adds two (indices 12, 13 -> palette 9 and
-  13) [src].
-- RESOLVED. The room shots, see 5.9.
+- Characters 5 and 6 are the two eulogy speakers of the funeral. Their
+  special shape is fetched in `funeral_sequence` (`cutscene.c:1166-1167`):
+  BRIEFING.VGA section 9, converted as `fun.wcs` - character 5 draws
+  frame 10 alone (`cmpgn.c:463-467`), character 6 frames 10 and 11
+  (`:468-473`), both at the scene viewport's (0, 0) with the hot spot at
+  the viewport's corner; on the device that is (-hx, 16 - hy), clipped to
+  rows 16..78 (`Talk.close_talk`).
+- The overlay (0x40) is TALKING.VGA section 11, frame min(face, 1) at
+  (0, 0) (`cmpgn.c:458-461`), here `ovl.wcs`.
+- Conversation text colours: the 12-entry table is in `ai.wc`; Secret
+  Missions 2 adds two (12 and 13 -> palette 9 and 13) [src], which are in
+  `Talk.run`.
+- Open: in Secret Missions 2 the colours 11 and 12 are the two new pilots,
+  Doomsday and Jazz. Their heads show, their names above the text do not
+  (`Talk.speaker`; package I).
 
 ## 5.9 The rooms, and how a line ends
 
@@ -402,7 +392,8 @@ that does not fit turns its page by itself, in time with the voice. A goes
 on at once, B and MENU leave the conversation.
 
 The text colour of a record is the number of who speaks (0 Halcyon, 1-8 the
-pilots, 9 the player, 10 Shotglass, 11 and 13 the narrator). That gives the
+pilots, 9 the player, 10 Shotglass, 11 and 13 the narrator; see 5.8 for
+Secret Missions 2). That gives the
 name above the text, also when the camera shows somebody who listens.
 
 `tool/wc1_check.py` runs all 3,963 lines without a key.

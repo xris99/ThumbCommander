@@ -34,7 +34,7 @@ python3 tool/deploy.py thumbycolor --game wingcommander --remote
 
 The Secret Missions are converted too when their files (`MODULE.001`,
 `MODULE.002`, ...) are in `GAMEDAT`; they then appear in the main menu.
-The converted pack is about 3 MB.
+The converted pack is 5.2 MB with all three campaigns.
 
 ## Controls
 
@@ -47,8 +47,9 @@ The converted pack is about 3 MB.
 | B + Down          | autopilot to the next nav point             |
 | B + Left / Right  | roll                                        |
 | RB / LB           | set speed up / down                         |
-| LB + RB           | afterburner                                 |
-| MENU              | flight computer: autopilot, nav map, communications, gun and missile selection, cockpit on/off, music on/off, eject |
+| B + LB            | afterburner                                 |
+| B + RB            | eject                                       |
+| MENU              | flight computer: autopilot, nav map, communications, gun and missile selection, cockpit on/off, music on/off, eject, abort |
 
 Conversations run by themselves; A goes on at once, B leaves. The options
 have a page each for the flight, the sound and the buttons; every button
@@ -69,9 +70,15 @@ Read from your game files by the converter and used unchanged:
   thresholds, medals and ship assignments (`CAMP.00x`);
 - the briefing, debriefing and bar conversations (`BRIEFING.00x`),
   including all of their branches on your results;
+- the talking heads with their lip and eye animation, the briefing room
+  and the flight deck;
+- the "Meanwhile..." scenes, and the pictures of the intro, the title and
+  the scenes around a flight: hangar, launch, landing, death, ejection,
+  funeral;
+- all 41 songs and the instruments of the AdLib sound card;
 - ship, missile, explosion and asteroid art in all 37 views, the four
-  cockpits with their radar and display positions, the fonts, the
-  palette and a few full-screen pictures.
+  cockpits with their radar and display positions, the fonts and the
+  palette.
 
 Ported from the wc1-re source, function by function (see the headers
 of `world.py` and `ai.py` for the mapping):
@@ -87,7 +94,9 @@ of `world.py` and `ai.py` for the mapping):
   manoeuvre scripts themselves;
 - the projection, sprite scaling and view selection of the 3-D view;
 - mission scoring, kill scoring, promotions, medals and the series
-  tree walk between missions.
+  tree walk between missions;
+- the scenes themselves, with the original's positions and timing, and the
+  rules that choose the music in flight.
 
 ## What is different
 
@@ -99,35 +108,61 @@ of `world.py` and `ai.py` for the mapping):
 - The picture is 128x96 with square pixels (the original 320x200 has
   1:1.2 pixels); messages, speeds, gun energy, fuel and missiles moved
   from the cockpit art into the bars above and below it.
-- The autopilot jumps instead of showing the fly-by, and can only be
-  refused for enemies or hazards nearby.
-- Simplified: asteroid and mine fields, capital-ship behaviour and
-  turrets, escort / defend / strike missions, the radio (four orders
-  and the landing request), missile lock (missiles track without the
-  lock-on wait), Kilrathi aces (no taunts, not tracked between
-  missions). Landing works from any side. There is one saved game, no
-  training simulator, no medal ceremony, no funeral.
+- The autopilot shows no picture of the journey. It stops, as in the
+  original, where enemies wait or a field of asteroids or mines begins.
+- Not there yet: most of the radio (there are four orders, the landing
+  request and a few made-up lines), the wait for a missile lock, the
+  scenes for medals, the colonel's office and the endings (text pages
+  instead), the bar and the barracks as rooms, planets in the sky, views
+  to the side and the rear, the training simulator, and more than one
+  saved game.
+- Simplified: escort, defend and strike missions of the other ships,
+  capital ships (they fire, but only hold their course), Kilrathi aces (no
+  taunts, not tracked between missions), some of the damage to your own
+  systems (reported, without effect), landing (from any side). In Secret
+  Missions 2 the captured Dralthi has no cockpit.
 - Gun bolts use a swept hit test, so they cannot pass through a ship
   between two turns as they can in the original.
 
 ## Files
 
 ```
+main.py       starts MainGame.py on the device
 MainGame.py   menus, the Tiger's Claw, one mission from briefing to report
+
 world.py      the simulation: ships, weapons, damage, action spheres
 ai.py         pilot intelligence and manoeuvre scripts
 flight.py     cockpit, 3-D view, controls, flight computer
-talk.py       conversation director with the original branch tests
-campaign.py   series tree, scoring, promotions, saved game
-wcdata.py     loaders for the converted files
-wcgfx.py      pixel loops (viper): rotated / scaled sprites, text
-wcmath.py     integer 3-D math in the original's conventions
 sky.py        space dust and stars of a flight
+campaign.py   series tree, scoring, promotions, saved game
+
+talk.py       conversation director, talking heads, branch tests
+roomseq.py    briefing room and flight deck with the pilots in them
+scene.py      interpreter of the "Meanwhile..." scenes
+scramble.py   hangar, flight deck, landing; helpers of the other scenes
+launchseq.py  launch tube and fly-off
+deathseq.py, ejectseq.py, funeralseq.py
+introfx.py    the Origin FX intro
+titleseq.py   the title
+
+wcaudio.py    sound: the AdLib driver
+wcmusic.py    songs            wcsfx.py   effects
+wctune.py     which song a flight plays
+wcfm.py       the sound chip   wcout.py, wcpc.py   output on Thumby and PC
+
 ui.py         menus, text pages, nav map
+options.py    the options      wckeys.py  which button does what
+wcdata.py     loaders for the converted files
+wcgfx.py      drawing; its pixel loops are in wcasm.py (assembler, on the
+              device) and wcpix.py (the same for the PC)
+wcmath.py     integer 3-D math in the original's conventions
+
 tool/wc1_convert.py, tool/wc1/   the converter (PC only)
 tool/wc1_inspect.py              looks inside the original files (PC only)
 tool/wc1_selfplay.py             plays a whole sortie through the buttons
-tool/wc1_check.py                flies every mission of every campaign
+tool/wc1_check.py                flies every mission, plays every conversation
+tool/wc1_heads.py                checks the converted heads (PC only)
+tool/wc1_scene.py                checks the "Meanwhile..." scenes (PC only)
 tool/wc1_asm.py                  checks the assembler loops (PC only)
 tool/sound_check.py              tests speaker, music, effects (on the device)
 tool/speed_check.py              measures what the speed depends on (device)
@@ -138,39 +173,38 @@ docs/                            developer handbook - start at docs/README.md
 
 [docs/README.md](docs/README.md) is a handbook for whoever develops
 this further: how wc1-re is organised, the original file formats, the
-converter, how the game works inside, and specifications for what is
-still missing - the medal ceremony, the colonel's office, most of the
-radio - with a roadmap.
+converter, how the game works inside, and what is known about the parts
+that are still missing. [docs/11-roadmap.md](docs/11-roadmap.md) is the
+list of open work.
 
 ## Testing
 
 ```bash
 python3 tool/wc1_selfplay.py     # title -> briefing -> flight -> landing -> save
-python3 tool/wc1_check.py -v     # all missions of all converted campaigns
+python3 tool/wc1_check.py -v     # all missions and conversations
+python3 tool/wc1_asm.py          # the assembler loops
 ```
 
-Both run headless on the PC emulation and need the converted assets.
+All run headless on the PC; the first two need the converted assets.
 `wc1_selfplay.py` writes screenshots to `build/wc1_selfplay/`.
 
 ## Status
 
-Developed on the PC emulation and confirmed on a real ThumbyColor:
-menus, briefing, flight, landing and a second sortie run, with about
-63 KB of heap free while flying. RAM is the tight resource; how the
-game stays inside it is described in
-[docs/12-memory.md](docs/12-memory.md). The clock-based game speed
-(see "Game speed") has been tested on the PC only; the rates the
-device reaches have not been measured yet - they are in the `WC rate`
-line printed after a flight.
+December 2026: runs on the PC emulation and on a real ThumbyColor, with
+sound and with music in flight. The device keeps the game speed (9.3 to
+9.7 of 10 turns a second) and draws about 19 pictures a second with
+music. RAM is the tight resource, with 27 KB free in such a flight; how
+the game stays inside it is described in
+[docs/12-memory.md](docs/12-memory.md).
 
 The game prints `WC mem <step> <free bytes>` lines to the serial
 console at start-up and around each flight. If it runs out of memory,
 those lines show where.
 
-Data converted before this rework has capital ships that are too
-large for the new frame cache: run `tool/wc1_convert.py` again and
-deploy again (`tool/deploy.py` packs the assets into one file). The game shows a notice at
-start if it finds old data.
+After an update of the converter run `tool/wc1_convert.py` again and
+deploy again (`tool/deploy.py` packs the assets into one file). The game
+shows a notice at start if the ships were converted by a version whose
+frames no longer fit its buffers.
 
 ## Space dust and stars
 
