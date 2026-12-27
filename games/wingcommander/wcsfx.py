@@ -1,5 +1,9 @@
 """The 36 AdLib sound effects, for the flight (and nothing else).
 
+If wcmusic is loaded when this module is, the player can play songs too:
+the flight's music. Both share the chip's nine voices, as on the original's
+sound card; an effect takes a voice from the song, never the other way.
+
 Port of the effect half of wc1-re's originfx.cpp. An effect is one or
 more eight-byte records of sfx.wc, played as notes by wcaudio.Player:
 
@@ -10,11 +14,18 @@ more eight-byte records of sfx.wc, played as notes by wcaudio.Player:
 
 from array import array
 from micropython import const
+import sys
 
 import wcdata as D
-from wcaudio import Player
+from wcaudio import Player, SONG
 
 SLOTS = const(8)                # effects at once; each has its channel
+
+if 'wcmusic' in sys.modules:
+    Player = sys.modules['wcmusic'].MusicPlayer
+    FIRST = SONG                # the first effect's channel
+else:
+    FIRST = 0
 
 # One slot: 8 words of EffectPlayer.e
 _ACTIVE = const(0)
@@ -29,8 +40,13 @@ _ES = const(8)
 
 
 class EffectPlayer(Player):
-    CHANNELS = SLOTS
-    LEAD = 40                   # blocks; shorter than for music
+    CHANNELS = FIRST + SLOTS
+    # Blocks the driver is ahead: 41 ms for effects alone, 66 ms with a
+    # song, which stumbles when core 0 is busy for longer than that.
+    LEAD = 64 if FIRST else 40
+    # 6 dB: the songs are louder than most effects, and an explosion has
+    # to be heard above them on the Thumby's speaker.
+    SOFTER = 8 if FIRST else 0
 
     def __init__(self, start_output=True):
         self.effects = None
@@ -119,14 +135,14 @@ class EffectPlayer(Player):
             self._lock.release()
 
     def _stop_slot(self, off):
-        self._note_off(off // _ES, self.e[off + _NOTE])
+        self._note_off(FIRST + off // _ES, self.e[off + _NOTE])
         self.e[off] = 0
 
     def _start_note(self, off):
         rec = self.e[off + _RECORD]
         d = self.effects
         self.e[off + _LEFT] = d[rec + 4] | (d[rec + 5] << 8)
-        self._note_on(off // _ES, self.e[off + _NOTE], d[rec + 3])
+        self._note_on(FIRST + off // _ES, self.e[off + _NOTE], d[rec + 3])
 
     def _start_record(self, off):
         """OriginFxStartSoundEffectRecord."""
@@ -137,8 +153,8 @@ class EffectPlayer(Player):
             return False
         i = off // _ES
         self.e[off] = 1
-        self._set_program(i, program)
-        self._controller(i, 7, self.e[off + _VOLUME])
+        self._set_program(FIRST + i, program)
+        self._controller(FIRST + i, 7, self.e[off + _VOLUME])
         start = self.start[i]
         self.e[off + _NOTE] = self.effects[rec + 2] if start < 0 else start
         self._start_note(off)
@@ -160,7 +176,7 @@ class EffectPlayer(Player):
                 continue
             i = off // _ES
             note = e[off + _NOTE]
-            self._note_off(i, note)
+            self._note_off(FIRST + i, note)
             again = flags & 8
             goal = note
             if flags & 2:
@@ -181,5 +197,5 @@ class EffectPlayer(Player):
                 self._start_record(off)
             else:
                 e[off] = 0
-                self._controller(i, 123, 0)
+                self._controller(FIRST + i, 123, 0)
         super()._service()

@@ -169,6 +169,177 @@ def check_ambush(W, fl, nav, want, sphere):
     return None
 
 
+def check_music(W, ai, flight, fl):
+    """The music of a flight, without making its samples: every song 0..18
+    can be read into the buffers a flight reserves and gives way to the
+    next one within half a minute, and the rules pick the right ones."""
+    import wcmusic                      # noqa: first, wcsfx builds on it
+    import wcsfx
+    import wctune
+    a = wcsfx.EffectPlayer(start_output=False)
+    a.reserve(flight.MUSIC_TRACKS)
+    window = a.window
+
+    def play(seconds, until=-1):
+        """Core 1's part: take the words out of the queue."""
+        for i in range(int(seconds * 60)):
+            a.x[162] = a.x[163]
+            a.x[164] = a.queued
+            a._advance(17)
+            if a.song_number == until:
+                return True
+        return False
+    for n in range(19):
+        a.play_music(n, False)
+        play(2)
+        a.queue_music((n + 1) % 19)
+        if not play(30, (n + 1) % 19):
+            return 'song %d does not end for the next one' % n
+    if a.window is not window:
+        return 'a flight song has more than %d tracks' % flight.MUSIC_TRACKS
+
+    w = fl.w
+    p = w.o[0]
+    for i in range(1, W.NSHIP):
+        w.remove(w.o[i])
+    tune = wctune.Tune(w, fl.brain, a)
+    other = 1 if p.mship != 1 else 2
+    w.mis.objectives[0][0] = 0
+    last = len(w.mis.objectives) - 1
+    w.mis.objectives[last][0] = 1       # home
+    p.mtarget = other
+    for orders, state, dest, want in (
+            (W.MT_PATROL, 0, 0, 15), (W.MT_STRIKE, 0, 0, 17),
+            (W.MT_ESCORT, 0, 0, 18), (W.MT_DEFEND, 0, 0, 16),
+            (W.MT_PATROL, 0, last, 13), (W.MT_ESCORT, 0, last, 14),
+            (W.MT_ESCORT, 3, last, 12), (W.MT_STRIKE, 3, last, 14),
+            (W.MT_STRIKE, 0, last, 12)):
+        p.mtype = orders
+        w.mis.ship_state[other] = state
+        w.dest = dest
+        if tune.cruise() != want:
+            return 'orders %d, target %d: song %d, not %d' % (
+                orders, state, tune.cruise(), want)
+
+    # a Kilrathi that attacks, behind the player, then in front of him
+    t = w.o[1]
+    w.set_objects_data(t, 1, -1)
+    t.side = W.SIDE_KILRATHI
+    t.objective = ai.O_ENGAGE
+    t.mtype = W.MT_PATROL
+    t.target = 0
+    t.m[:] = p.m
+    for i in range(3):
+        setattr(t, 'xyz'[i], getattr(p, 'xyz'[i]) - (p.m[6 + i] * 2000 >> 6))
+    asked = []
+    a.queue_music = asked.append
+    w.tick = 16
+    w.dest = 0
+    p.mtype = W.MT_PATROL
+    for i in range(2):
+        tune.turn()
+    for i in range(3):
+        setattr(t, 'xyz'[i], getattr(p, 'xyz'[i]) + (p.m[6 + i] * 2000 >> 6))
+    p.target = 1
+    tune.turn()
+    w.killer = 0
+    w.killed = 1
+    tune.turn()
+    t.x = p.x + (20000 << 8)
+    tune.turn()
+    tune.turn()
+    if asked[:3] != [15, 1, 2] or asked[3] not in (6, 9) or \
+            asked[4] != 2 or asked[-1] != 15:
+        return 'the fight asks for the songs %s' % asked
+    return None
+
+
+def check_talks(D, T, A, ui, campaign, campaigns):
+    """Every conversation must run to its end without a key, and every
+    line must stay long enough to be read. The clock here only moves when
+    a picture is shown, and hardly any picture is really drawn. Returns
+    (lines, seconds of the longest line, error)."""
+    import roomseq
+    import talk
+    import wcgfx
+    from thumby_engine.platform import display
+    clock = [0]
+    seen = [0, 0, None]
+
+    class Never:
+        """A button nobody presses."""
+        def pressed(self):
+            return False
+        justPressed = pressed
+
+    def update(self, cinematic=False):
+        if not cinematic:
+            clock[0] += 50
+
+    def wait(self, deadline):
+        clock[0] = max(clock[0], deadline)
+
+    def nothing(*args):
+        pass
+    saved = []
+
+    def put(owner, name, value):
+        saved.append((owner, name, getattr(owner, name)))
+        setattr(owner, name, value)
+    kind = type(display)
+    put(kind, 'update', update)
+    put(kind, 'cinematic_wait', wait)
+    put(kind, 'draw_open_sprite', nothing)
+    put(wcgfx, 'blit_indexed', nothing)
+    put(D.Font, 'draw', nothing)
+    for m in (talk, roomseq):
+        put(m, 'ticks_ms', lambda: clock[0])
+    for m in (talk, ui):
+        for b in ('buttonA', 'buttonB', 'buttonMENU'):
+            put(m, b, Never())
+    real = talk.Talk.say
+
+    def say(self, title, speaker, line, *rest):
+        t0 = clock[0]
+        ok = real(self, title, speaker, line, *rest)
+        ms = clock[0] - t0
+        seen[0] += 1
+        seen[1] = max(seen[1], ms)
+        if not ok or ms < 50 * len(line):
+            seen[2] = '%r stays %d ms' % (line, ms)
+        elif (self.page + 1) * self.rows < len(self.lines):
+            seen[2] = '%r: not all of it was shown' % line
+        return ok
+    put(talk.Talk, 'say', say)
+    try:
+        for c in campaigns:
+            for series in range(1, 16):
+                for mission in range(4):
+                    mis = D.Mission(c, series, mission)
+                    if not mis.valid:
+                        continue
+                    st = campaign.State(A)
+                    st.campaign = c
+                    st.series = series
+                    st.mission = mission
+                    out = campaign.Outcome()
+                    out.objectives = mis.objectives
+                    out.flown_series = series
+                    out.flown_mission = mission
+                    pk = D.briefing_packet(c, series, mission)
+                    for which in range(5):
+                        talk.Talk(A, st, out if which == 1 else None,
+                                  map_draw=nothing,
+                                  pilot=mission % 8).run(
+                                      b'', pk, which, mis.series_name)
+                    if seen[2]:
+                        return seen[0], seen[1] / 1000, seen[2]
+    finally:
+        for owner, name, value in reversed(saved):
+            setattr(owner, name, value)
+    return seen[0], seen[1] / 1000, None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--campaign', type=int, default=-1)
@@ -305,6 +476,21 @@ def main():
     err = check_escort(W, flight.Flight(T, A, fonts, pal, st,
                                         D.Mission(0, 1, 1), {'cockpit': 1}))
     print('escort of the second mission:', err or 'ok')
+    if err:
+        failed += 1
+    lines, longest, err = check_talks(D, T, A, ui, campaign, [
+        c for c in range(3) if args.campaign in (-1, c) and
+        D.exists('mod%d.wc' % c)])
+    print('conversations: %d lines run by themselves, the longest %.0f s: %s'
+          % (lines, longest, err or 'ok'))
+    if err:
+        failed += 1
+    st = campaign.State(A)
+    st.series = 1
+    st.mission = 0
+    err = check_music(W, flight.ai, flight, flight.Flight(
+        T, A, fonts, pal, st, D.Mission(0, 1, 0), {'cockpit': 1}))
+    print('music of the flight:', err or 'ok')
     if err:
         failed += 1
     for se, mi, nav, want, sphere, what in (

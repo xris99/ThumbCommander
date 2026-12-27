@@ -4,9 +4,9 @@ State today: `talk.py` plays every conversation with branches,
 tokens, colours and the nav map, **and shows the talking heads of
 shots 20-30**: character switch and close-up backdrop on the talker,
 head, mouth and eye patches, lip sync and eye animation driven by
-time (`load_face`, `long_talk`, `close_talk`). The room shots and
-podium lip sync (shots 0-5, 10-11, 12-17) remain text-only; what is
-open is listed in 5.8.
+time (`load_face`, `long_talk`, `close_talk`). `roomseq.py` shows the
+room shots of a briefing and a debriefing (5.9). The medal shots (6-8,
+16) remain text-only.
 
 Source: `SceneDirector` and the shot functions in wc1-re
 `src/screens.c`; `LoadFace`, `LongTalk`, `CloseTalk`, `CloseLook`,
@@ -365,7 +365,44 @@ face: the base plus all ten mouth and eye states
 - Conversation text colours: the 12-entry table is already in
   `ai.wc`; Secret Missions 2 adds two (indices 12, 13 -> palette 9 and
   13) [src].
-- `EstablishingShot`, `Dismissed` and the debriefing shots animate 14
-  seated pilots (`aBriefingCharacters`, `DrawBriefingCharacter`) with
-  per-pilot frame lists, skipping dead pilots. That table was not
-  transcribed.
+- RESOLVED. The room shots, see 5.9.
+
+## 5.9 The rooms, and how a line ends
+
+`roomseq.py`, December 2026. A briefing is staged like this: the colonel
+walks to his podium while the pilots sit and look around (shot 0); he
+speaks there, his lips moving (2); the camera pans to the screen (3), which
+gives way to the nav map (4); and when he dismisses the squadron the pilots
+get up, each when he feels like it (5), to the song "salute" (26). The
+debriefing begins with a ride along the flight deck (10) and goes on there
+(11). A wingman stands by if he is alive: the first number of the series'
+campaign record says which (`nDebriefingPersonality`).
+
+| Shot | Function | Pictures | From |
+|------|----------|----------|------|
+| 0 | `walk_in` | 22 | `br0` room, `br1` colonel, `br4` bodies, `br5` heads |
+| 1 | `long_shot` | still | the same; after shot 5 the pilots stay up |
+| 2 | `podium`, `speak` | by the lips | `br0`, `br2` colonel, `br3` lips |
+| 3 | `pan_to_screen` | 32 | `br0`, `br2` |
+| 5 | `get_up` | 40 | as shot 0, twelve poses |
+| 10 | `pass_by` | 48 | `br6` |
+| 11 | `flight_deck`, `speak` | by the lips | `br6` |
+
+Tables and coordinates are the original's. There are eight pilots, always
+the same (the original's table has two empty places, and nothing in it
+depends on who is alive). Their heads are not turned by the few degrees the
+original gives them while they get up: at this size it would not show.
+
+**A line ends by itself**, as in the original: when its mouth script and its
+duration are over (`LongTalk`, `CloseLook`, `WaitForSceneAdvance`). Until
+December 2026 the port waited for a key at every room shot and before every
+second page of text. What it adds to the original's timing is a lower
+limit, the time it takes to read the line (`READ_MS`, `READ_CHAR_MS`). Text
+that does not fit turns its page by itself, in time with the voice. A goes
+on at once, B and MENU leave the conversation.
+
+The text colour of a record is the number of who speaks (0 Halcyon, 1-8 the
+pilots, 9 the player, 10 Shotglass, 11 and 13 the narrator). That gives the
+name above the text, also when the camera shows somebody who listens.
+
+`tool/wc1_check.py` runs all 3,963 lines without a key.

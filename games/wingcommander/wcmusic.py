@@ -5,8 +5,9 @@ Origin's 0xFE events (loops, exits, branches, marks). A song stays in
 mus.wc and is read in small pieces - the title song alone has 22 KB,
 which the Thumby does not have to spare next to the title's pictures.
 
-The menus own a MusicPlayer; before a flight it is closed and wcmusic,
-wcaudio and wcfm are popped (MainGame._unload_audio_modules).
+The menus own a MusicPlayer; before a flight it is closed and wcmusic
+and wcaudio are popped (MainGame._unload_audio_modules). A flight with
+music loads them again: its player (wcsfx) is a MusicPlayer then.
 """
 
 from array import array
@@ -14,6 +15,7 @@ from micropython import const
 
 import wcdata as D
 from wcaudio import Player, BLOCKS, percussion_note
+from wcfm import due
 
 MAX_TRACKS = const(32)
 WINDOW = const(64)              # bytes of a track kept in memory
@@ -37,6 +39,9 @@ class MusicPlayer(Player):
         self.branch = 0
         self.marker = 0         # position zero until the first mark
         self.pending = 0        # ticks until the next event of any track
+        self.next_song = -1     # waits for the exit of the playing one
+        self.kept = False       # file and buffers outlive a song
+        self.window = None
         super().__init__(start_output=False)
         if start_output and self.bank is not None:
             self._start_output()
@@ -45,6 +50,7 @@ class MusicPlayer(Player):
     def unload_song(self):
         self._lock.acquire()
         try:
+            self.kept = False
             self._unload_song()
         finally:
             self._lock.release()
@@ -54,15 +60,16 @@ class MusicPlayer(Player):
     def _unload_song(self):
         self.music_playing = False
         self.song_finished = False
-        self.song_number = -1
+        self.song_number = self.next_song = -1
         self.tracks = 0
-        f = self.file
-        self.file = None
-        if f is not None:
-            f.close()
-        self.window = self.view = None
-        self.first = self.end = self.pos = self.wait = self.status = None
-        self.base = None
+        if not self.kept:
+            f = self.file
+            self.file = None
+            if f is not None:
+                f.close()
+            self.window = self.view = None
+            self.first = self.end = self.pos = self.wait = None
+            self.status = self.base = None
         self._all_notes_off(-1)
 
     def play_music(self, number, loop=True):
@@ -73,28 +80,73 @@ class MusicPlayer(Player):
                 return False
             if number == self.song_number and self.music_playing:
                 return True
-            self._unload_song()
-            try:
-                self._open_song(number)
-            except (OSError, ValueError) as exc:
-                print('WC audio: song %d:' % number, repr(exc))
-                self._unload_song()
-                return False
-            self.song_number = number
-            self.loop = loop
-            self.leaving = False
-            # branch belongs to the caller; a new song does not reset it
-            self.marker = 0
-            self.tick_due = 0           # the first tick is due at once
-            self.music_playing = True
-            return True
+            return self._start_song(number, loop)
         finally:
             self._lock.release()
+
+    def queue_music(self, number):
+        """MusicCommand 1 and 3, for the flight: the playing song goes to
+        its next exit and ends there, then this one starts. With nothing
+        playing it starts at once. Ignored if it plays already or if
+        another one is waiting."""
+        self._lock.acquire()
+        try:
+            if number < 0 or not self.music_enabled or self.bank is None:
+                return
+            if not self.music_playing:
+                # a song that cannot be read is not tried again every turn
+                self.music_enabled = self._start_song(number, False)
+            elif self.next_song < 0 and number != self.song_number:
+                self.next_song = number
+                self.leaving = True
+        finally:
+            self._lock.release()
+
+    def _start_song(self, number, loop):
+        self._unload_song()
+        try:
+            self._open_song(number)
+        except (OSError, ValueError) as exc:
+            print('WC audio: song %d:' % number, repr(exc))
+            self._unload_song()
+            return False
+        self.song_number = number
+        self.loop = loop
+        self.leaving = False
+        # branch belongs to the caller; a new song does not reset it
+        self.marker = 0
+        self.tick_due = 0           # the first tick is due at once
+        self.music_playing = True
+        return True
+
+    def reserve(self, tracks):
+        """Open mus.wc and claim the buffers for songs of up to `tracks`
+        tracks, and keep both from song to song. The flight does this
+        before it begins: when the music changes in the middle of a fight,
+        nothing large may be asked of the heap."""
+        self.file = D.asset('mus.wc', own=True)
+        self._buffers(tracks)
+        self.kept = True
+
+    def _buffers(self, n):
+        if self.window is None or len(self.status) < n:
+            zero = [0] * n
+            self.first = array('i', zero)
+            self.end = array('i', zero)
+            self.pos = array('i', zero)
+            self.wait = array('i', zero)            # ticks; -1: track done
+            self.base = array('i', [-WINDOW] * n)   # file offset of its window
+            self.window = bytearray(n * WINDOW)
+            self.view = memoryview(self.window)
+            self.status = bytearray(n)
 
     def _open_song(self, number):
         """Find the song and its tracks; read the first delta times."""
         # its own handle: the song is read from a timer callback
-        self.file = f = D.asset('mus.wc', own=True)
+        if self.file is None:
+            self.file = D.asset('mus.wc', own=True)
+        f = self.file
+        f.seek(0)
         head = f.read(6)
         if len(head) != 6 or head[:4] != b'WCM1':
             raise ValueError('bad mus.wc')
@@ -113,10 +165,10 @@ class MusicPlayer(Player):
         self.division = (head[12] << 8) | head[13]
         if not 0 < n <= MAX_TRACKS or not 0 < self.division < 32768:
             raise ValueError('bad MIDI header')
-        self.first = array('i')
-        self.end = array('i')
+        self._buffers(n)
         at += 8 + int.from_bytes(head[4:8], 'big')
-        while len(self.first) < n:
+        t = 0
+        while t < n:
             f.seek(at)
             head = f.read(8)
             size = int.from_bytes(head[4:8], 'big')
@@ -124,15 +176,10 @@ class MusicPlayer(Player):
                 raise ValueError('short song')
             at += 8
             if head[:4] == b'MTrk':
-                self.first.append(at)
-                self.end.append(at + size)
+                self.first[t] = at
+                self.end[t] = at + size
+                t += 1
             at += size
-        self.pos = array('i', self.first)
-        self.wait = array('i', self.first)      # ticks; -1 = track done
-        self.base = array('i', [-WINDOW] * n)   # file offset of its window
-        self.window = bytearray(n * WINDOW)
-        self.view = memoryview(self.window)
-        self.status = bytearray(n)
         self.tracks = n
         self._rewind()
 
@@ -187,19 +234,10 @@ class MusicPlayer(Player):
         to the next event, in 65536ths of a tick."""
         wait = self.wait
         n = self.tracks
-        if self.pending:
-            for t in range(n):
-                if wait[t] > 0:
-                    wait[t] -= self.pending
         events = 0
-        t = 0
-        # Always the first due track: an event may make an earlier track
-        # wait, never make one due, so going up and staying on a track
-        # until it waits gives the original's order.
-        while t < n:
-            if wait[t]:
-                t += 1
-                continue
+        t = due(wait, n, self.pending)
+        self.pending = 0
+        while 0 <= t < n:
             events += 1
             if events > MAX_EVENTS:
                 self._finish()
@@ -208,24 +246,21 @@ class MusicPlayer(Player):
                 self._event(t)
             if self.song_finished:
                 break
-        soonest = 0
-        if not self.song_finished:
-            for t in range(n):
-                if wait[t] > 0 and (not soonest or wait[t] < soonest):
-                    soonest = wait[t]
-            if not soonest:
-                self._finish()              # the last track has ended
+            t = due(wait, n, 0)
+        if t >= n:
+            self._finish()                  # the last track has ended
         if self.song_finished:
             self.music_playing = False
-            if self.loop and not self.leaving:
+            if self.next_song >= 0:
+                self._start_song(self.next_song, False)
+            elif self.loop and not self.leaving:
                 self.song_finished = False
                 self.music_playing = True
                 self._rewind()
             return 65536
-        if soonest > 4096:                  # keep the arithmetic small
-            soonest = 4096
-        self.pending = soonest
-        return soonest << 16
+        t = min(-t, 4096)                   # keep the arithmetic small
+        self.pending = t
+        return t << 16
 
     def _finish(self):
         """OriginFxFinishSong."""

@@ -7,19 +7,25 @@
 # select a face (shot 20 + n) draw the talking head from head<NN>.wc and
 # play its mouth and eye animation (wc1-re src/cmpgn.c
 # ParseMouthAnimation, ParseFaceAnimation, LoadFace, LongTalk, CloseTalk);
-# every branch the original takes is still taken.
+# every branch the original takes is still taken. The shots of the
+# briefing room and of the flight deck are in roomseq.py.
+#
+# A conversation runs by itself, like the original's: a line stays until
+# its animation is over and its time is up - and, the port's addition, at
+# least long enough to be read. A goes on at once, B and MENU leave.
 
 from struct import unpack_from, pack
 from time import ticks_ms, ticks_diff, ticks_add
-from gc import collect
+from gc import collect, mem_free
 from thumby_engine.platform import (display, buttonA, buttonB, buttonMENU)
 import ui
 import wcdata as D
 import wcgfx
 
-# camera shot 20 + n shows face n
-FACES = (b'Col. Halcyon', None, None, None, None, None, None, None, None,
-         None, b'Shotglass')
+# How long it takes to read a line: 17 characters a second, as subtitles
+# are made for, after a moment to find it
+READ_MS = 900
+READ_CHAR_MS = 60
 
 # asMouthFramesByPhoneme (wc1-re src/cmpgn.c:12-15): letter to mouth frame
 PHONEME = bytes((0, 5, 4, 4, 1, 8, 4, 7, 0, 4, 4, 7, 5,
@@ -118,13 +124,16 @@ def parse_face(raw):
 
 class Talk:
     def __init__(self, tables, state, outcome=None, world=None,
-                 map_draw=None, picture=None):
+                 map_draw=None, picture=None, pilot=-1, salute=None):
         self.ai = tables
         self.st = state
         self.out = outcome
         self.world = world
         self.map_draw = map_draw
         self.picture = picture
+        self.pilot = pilot             # who stands by at the debriefing
+        self.salute = salute           # starts the music of shot 5
+        self.room = None               # roomseq.Room, for a room's shots
         self.medal = outcome.medal if outcome else -1
         if outcome:
             self.cur = outcome.flown_mission + outcome.flown_series * 4
@@ -355,7 +364,7 @@ class Talk:
             return True
         rec = 0
         guard = 0
-        speaker = None
+        told = None                    # the shot of the line before
         colour = ui.WHITE
         while guard < 400:
             guard += 1
@@ -407,20 +416,6 @@ class Talk:
             elif 50 <= kind <= 59:             # screens.c:1344-1356
                 self.prev_shot = 50            # scripted animations live
                 self.head_face = -1            # in chapter 6, not here
-            # the speaker's name above the text (the port's addition;
-            # shot 20 + n is character n)
-            if 20 <= kind <= 32:
-                face = kind - 20
-                if face == 9:
-                    speaker = self.st.callsign.encode()
-                elif 1 <= face <= 8:
-                    speaker = self.ai.pilots[face - 1][1]
-                elif face < len(FACES):
-                    speaker = FACES[face]
-                else:
-                    speaker = None
-            elif kind != -1:
-                speaker = None
             # colour: only changed records change it (screens.c:1358-
             # 1373). asConversationTextColours is in ai.wc; Secret
             # Missions 2's entries 12 and 13 map to palette 9 and 13.
@@ -435,6 +430,7 @@ class Talk:
                 colour = ui.pal565(c)
             raw = D.cstr(packet, tbase + toff)
             if raw:
+                again = self.prev_shot == told
                 if self.funeral is not None and self.prev_shot == 17:
                     # screens.c:1443-1445: previousShot 17 dispatches
                     # the eulogy to funeral_wingman (cutscene.c:1069),
@@ -452,7 +448,9 @@ class Talk:
                     # the text base, an empty string leaves the
                     # single-sentinel list
                     mcmd = fcmd = None
-                    if self.head is not None and 20 <= self.prev_shot <= 32:
+                    if self.prev_shot in (2, 11) or \
+                            self.head is not None and \
+                            20 <= self.prev_shot <= 32:
                         mcmd = END
                         fcmd = END
                         mo = tbase + moff
@@ -461,13 +459,52 @@ class Talk:
                             mcmd = parse_mouth(D.cstr(packet, mo))
                         if 0 <= fo < len(packet) and packet[fo] != 0:
                             fcmd = parse_face(D.cstr(packet, fo))
-                    if not self.say(title, speaker, self.expand(raw),
-                                    colour, kind == 4,
+                    if not self.say(title, self.speaker(),
+                                    self.expand(raw), colour,
+                                    self.prev_shot == 4,
                                     max(0, dur * 1000 // 60),
-                                    mcmd, fcmd):
+                                    mcmd, fcmd, again):
                         return False
+                    # screens.c:1400-1412: what these two turn into
+                    if self.prev_shot == 3:
+                        self.prev_shot = 4
+                    elif self.prev_shot == 5:
+                        self.prev_shot = 1
+                    told = self.prev_shot
             rec += 1
         return True
+
+    def speaker(self):
+        """The name above the text (the port's addition). The text colour
+        is the number of the character who speaks; 11 and 13 are the
+        narrator's."""
+        c = self.prev_colour
+        if c == 0:
+            return b'Col. Halcyon'
+        if 1 <= c <= 8:
+            return self.ai.pilots[c - 1][1]
+        if c == 9:
+            return self.st.callsign.encode()
+        if c == 10:
+            return b'Shotglass'
+        return None
+
+    def lazy_room(self, shot):
+        """The room that shows this shot, or None."""
+        if self.room is None:
+            self.room = False
+            if self.kind in (0, 1) and D.exists('br6.wcs'):
+                try:
+                    import roomseq
+                    self.lazy_bdrop()
+                    if self.bdrop:
+                        self.room = roomseq.Room(self.kind, self.bd_view,
+                                                 self.pilot)
+                        self.shots = roomseq.SHOTS[self.kind]
+                        self.lengths = roomseq.LENGTH
+                except (OSError, MemoryError) as exc:
+                    print('talk: no room:', repr(exc))
+        return self.room if self.room and shot in self.shots else None
 
     # --- the talking head ----------------------------------------------------
 
@@ -486,8 +523,9 @@ class Talk:
 
     def lazy_bdrop(self):
         """Open bdrop.wc the first time a head is shown; a missing file
-        leaves the backdrop black and must not break the game."""
-        if self.bdrop is None:
+        leaves the backdrop black and must not break the game. The
+        funeral has none, and better uses for 8 KB."""
+        if self.bdrop is None and self.kind != 3:
             try:
                 self.bdrop = D.Backdrops()
                 self.bd_view = bytearray(D.Backdrops.SIZE)
@@ -502,6 +540,8 @@ class Talk:
         if face == self.head_face and self.head is not None:
             return
         self.head = None                 # FreePacketAndClear, cmpgn.c:259
+        if self.room:
+            self.room.let_go()
         collect()                        # MicroPython has no reference
                                          # counting: the dropped face's
                                          # 13 to 18 KB block stays
@@ -520,8 +560,10 @@ class Talk:
             return                       # text-only fallback, docs/05 5.7.5
         try:
             self.head = D.Head(face)
-        except (OSError, MemoryError):
-            return                       # no picture: the text shows
+        except (OSError, MemoryError) as exc:
+            # no picture: the text shows. But say so, or nobody knows why
+            print('talk: no face %d:' % face, repr(exc), mem_free())
+            return
         # LoadFace ends with CloseTalk(head, -1, -1) (cmpgn.c:298): the
         # neutral face shows at once, even if this record has no text
         self.lazy_bdrop()
@@ -613,20 +655,70 @@ class Talk:
                     wcgfx.blit_indexed(fb, ui.pal, self.sp_view,
                                        -hx, 16 - hy, w, h, 16, 78)
 
-    def scene_advance(self, fb, dur_ms):
-        """WaitForSceneAdvance(duration, 0) verbatim (wc1-re
-        src/disk.c:509-548): hold the picture until the duration has
-        passed or a button goes down; a press waits for the release
-        before returning."""
-        deadline = ticks_add(ticks_ms(), dur_ms)
-        while True:
+    def hold(self, until):
+        """WaitForSceneAdvance (wc1-re src/disk.c:509-548): keep the
+        picture until ticks_ms() is `until` or a button goes down.
+        Returns the button or None."""
+        while ticks_diff(until, ticks_ms()) > 0:
             display.update()
-            if ticks_diff(ticks_ms(), deadline) >= 0:
-                return 'done', None
-            btn = self.escape_button()
+            btn = self.line_key()
             if btn is not None:
-                ui.wait_release()        # the do/while release, :541-543
-                return 'key', btn
+                return btn
+        return None
+
+    # --- the text below the picture ----------------------------------------
+    def begin_text(self, lines, y, colour, ms):
+        """Show a line's text from row y on. If it does not fit, it turns
+        its page by itself, in time with `ms`, the time the line takes."""
+        self.lines = lines
+        self.text_y = y
+        self.colour = colour
+        self.rows = max(1, (128 - y) // 9)
+        self.chars = max(1, sum([len(ln) for ln in lines]))
+        self.line_ms = ms
+        self.until = ticks_ms()
+        self.page = -1
+        self.next_page()
+
+    def next_page(self):
+        self.page += 1
+        i = self.page * self.rows
+        part = self.lines[i:i + self.rows]
+        fb = display.buffer
+        display.drawFilledRectangle(0, self.text_y, 128,
+                                    128 - self.text_y, 0)
+        y = self.text_y
+        n = 0
+        for ln in part:
+            ui.text.draw(fb, ln, 3, y, self.colour)
+            y += 9
+            n += len(ln)
+        now = ticks_ms()
+        read = READ_CHAR_MS * n + (READ_MS if self.page == 0 else 0)
+        self.turn = ticks_add(now, max(read, self.line_ms * n // self.chars))
+        # never gone before it can be read
+        self.until = ticks_add(now, read)
+
+    def line_key(self):
+        """Asked once a picture. Turns the page when it is time or when A
+        is pressed; otherwise returns the button that ends the line."""
+        btn = self.escape_button()
+        if (self.page + 1) * self.rows < len(self.lines) and (
+                btn == 'A' or btn is None and
+                ticks_diff(ticks_ms(), self.turn) >= 0):
+            self.next_page()
+            return None
+        return btn
+
+    def script_ms(self, mcmd):
+        """How long a mouth script takes: the first pair is skipped, the
+        others last twice their ticks and one, in pictures."""
+        n = 0
+        pos = 4
+        while mcmd is not None and pos + 4 <= len(mcmd):
+            n += unpack_from('<h', mcmd, pos + 2)[0] * 2 + 1
+            pos += 4
+        return n * STEP_MS
 
     def long_talk(self, fb, mcmd, fcmd, dur_ms):
         """LongTalk (wc1-re src/cmpgn.c:303-418) without the voice
@@ -665,7 +757,8 @@ class Talk:
                 if mv == -1 and fv == -1:        # cmpgn.c:341-355
                     if waiting == 0:
                         self.close_talk(-1, -1)  # cmpgn.c:347
-                        return self.scene_advance(fb, dur_ms)
+                        btn = self.hold(ticks_add(ticks_ms(), dur_ms))
+                        return 'done' if btn is None else 'key', btn
                     return 'done', None          # cmpgn.c:353-354:
                                                  # the unconditional return
                 trig = mcd == 0                  # cmpgn.c:367: the --
@@ -708,29 +801,33 @@ class Talk:
                 # can still be shown to the player
                 self.close_talk(mfr, ffr)
             display.update()
-            btn = self.escape_button()           # cmpgn.c:410
+            btn = self.line_key()                # cmpgn.c:410
             if btn is not None:
-                # cmpgn.c:415-416: break, then wait for the release
-                ui.wait_release()
                 return 'key', btn
             if waiting and ticks_diff(now, deadline) >= 0:
                 return 'done', None
 
     def say(self, title, speaker, line, colour, show_map,
-            dur_ms=0, mcmd=None, fcmd=None):
-        """Show one line. While a face shot is active the head is on
-        screen, so rows 16..77 hold the conversation picture (docs/05 5.3)
-        and long_talk plays the mouth and eye lists below it; otherwise
-        the room, the map or a plain page is shown as before. Returns
-        False when the player skips the conversation."""
+            dur_ms=0, mcmd=None, fcmd=None, again=False):
+        """Show one line until it is over. While a face shot is active the
+        head is on screen, so rows 16..77 hold the conversation picture
+        (docs/05 5.3) and long_talk plays the mouth and eye lists below
+        it; the room shots of a briefing move likewise. Otherwise the map
+        or the still picture of the room is shown. Returns False when the
+        player skips the conversation."""
         fb = display.buffer
-        lines = []
-        for part in line.split(b'\n'):
-            lines.extend(ui.text.wrap(part, 122))
+        shot = self.prev_shot
+        head_pic = self.head is not None and 20 <= shot <= 32
+        room = None if head_pic else self.lazy_room(shot)
+        if room is not None:
+            self.bd_idx = -2             # the room uses its buffer
+            if self.head is not None:
+                self.head = None         # its 18 KB; load_face reads the
+                self.head_face = -1      # next one anyway
+                collect()
         display.fill(0)
         ui.frame_title(title)
         y = 15
-        head_pic = (self.head is not None and 20 <= self.prev_shot <= 32)
         if head_pic:
             # the neutral face: what LoadFace drew when the head was
             # loaded (cmpgn.c:298); it also clears the previous line's
@@ -738,8 +835,12 @@ class Talk:
             self.lazy_bdrop()
             self.close_talk(-1, -1)
             y = 79
+        elif room is not None:
+            room.begin(shot, again)
+            y = 79
         elif show_map and self.map_draw is not None:
-            self.map_draw(13, 55)
+            # UpdateMap: the talker is the number of the nav point
+            self.map_draw(13, 55, abs(self.character))
             y = 71
         elif self.picture:
             h = ui.backdrop(self.picture, 12)
@@ -748,37 +849,30 @@ class Talk:
         if speaker:
             ui.small.draw(fb, speaker, 3, y, 0xBDF7)
             y += 8
-        room = (120 - y) // 9
-        for ln in lines[:room]:
-            ui.text.draw(fb, ln, 3, y, colour)
-            y += 9
-        ui.small.draw(fb, b'A', 121, 121, ui.GREY)
+        lines = []
+        for part in line.split(b'\n'):
+            lines.extend(ui.text.wrap(part, 122))
+        ms = self.script_ms(mcmd)
+        if room is not None:
+            ms = max(ms, self.lengths.get(shot, 0) * STEP_MS)
+        self.begin_text(lines, y, colour, ms + dur_ms)
         ui.wait_release()
+        if shot == 5 and self.salute is not None:
+            self.salute()
         if head_pic and mcmd is not None:
-            state, btn = self.long_talk(fb, mcmd, fcmd, dur_ms)
-            if btn in ('B', 'M'):
-                return False             # skip the whole conversation
-            # 'key' with A and 'done' both mean the line is over
+            btn = self.long_talk(fb, mcmd, fcmd, dur_ms)[1]
         else:
-            while True:
-                display.update()
-                a = buttonA.justPressed()
-                b = buttonB.justPressed()
-                menu = buttonMENU.justPressed()
-                if a:
-                    if len(lines) > room:
-                        # a long line: show the rest on a second page
-                        del lines[:room]
-                        return self.say(title, speaker, b' '.join(lines),
-                                        colour, show_map)
-                    return True
-                if b or menu:
-                    return False
-        # the animation ended but a long line still has text below the
-        # fold: show the rest on a static second page (the original shows
-        # the whole line at once and has no pages)
-        if len(lines) > room:
-            del lines[:room]
-            return self.say(title, speaker, b' '.join(lines),
-                            colour, show_map)
-        return True
+            btn = None
+            if room is not None:
+                btn = room.play(shot, mcmd, self.line_key)
+            if btn is None:
+                btn = self.hold(ticks_add(ticks_ms(), dur_ms))
+        # the rest of its pages, and the time to read the last one
+        while btn is None and (
+                ticks_diff(self.until, ticks_ms()) > 0 or
+                (self.page + 1) * self.rows < len(lines)):
+            display.update()
+            btn = self.line_key()
+        if btn is not None:
+            ui.wait_release()
+        return btn is None or btn == 'A'

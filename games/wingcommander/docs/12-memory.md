@@ -253,6 +253,36 @@ and cutscene players on the device before anything else is claimed (some
 for music or 10 KB for effects. These are estimates from the file sizes;
 the lines `WC mem music` and `WC mem effects` give the real figures.
 
+**Music in flight** (December 2026) takes some 8 KB more than effects: the
+sequencer (4 KB), the rules (1.5 KB), and the buffers for 13 tracks and an
+open file (2.5 KB). `Flight.open_audio` claims all of it before the first
+turn, and a song that begins later reuses it: 64 bytes of every track are
+in memory, never a whole song. Below `MUSIC_ROOM` the flight has effects
+only, below `AUDIO_ROOM` it is silent; both say so in the log. The driver's
+viper code (10.0) costs another 2.5 KB everywhere. In return the flight
+loads only the key map (`wckeys.py`) and no longer the settings screen,
+4 KB.
+
+**The first flights with music** (device log, 2026-12-27): `launch` 140,384,
+`flight` 47,904, `music and effects` 27,488, `landed` 76,592; the second
+sortie 137,072, 47,248, 27,152, 76,576. That is as much as the flight had in
+the log of 2026-12-26 below, but 8 KB less than was estimated. The pictures
+came at 19 a second (`slow` 1886 of some 4000, `worst` 248 ms), the turns
+at 9.7 and 9.3. `launch` and `flight` are taken with the cockpit's 12 KB
+claimed, and `landed` still has them: the stack of `Game.fly` keeps a
+pointer to the buffer until it returns.
+
+After that the funeral showed its text without the talking heads.
+`Game.mission` still held the flight's world, some 20 KB of objects, and
+with its name `W` the module, 25 KB of code (fact 1). With the song, the
+scene, `scramble` and its scratch, `talk` and the funeral's packet about
+24 KB were left in pieces when the first face asked for 15 KB. Now
+`mission` lets go of both before the death scene, and before the
+debriefing, and the funeral no longer claims the 8 KB for a backdrop that
+it does not have. The lines `death` and `funeral` show what is free, and a
+face that does not fit says so: `talk: no face N`. `tool/wc1_selfplay.py`
+fails if a face is loaded while `mission` holds the world.
+
 **The title with sound** (device log, 2026-12-26) ended in a `MemoryError`:
 `pop` 147,616, `title` 34,416. Two things had taken its room. Every
 closed player stayed in memory, 9 KB of code each time, because the
@@ -559,7 +589,12 @@ WC mem launch   at "Launch", after the launch scenes are popped and
 WC mem flight   flight built: what is left while flying (the flight's
                 code and its cockpit buffer are claimed inside this
                 step)
+WC mem music and effects
+                the flight's sound loaded: what is left while flying
+                (`WC mem effects` in a flight without music)
 WC mem landed   flight objects released
+WC mem death    the world as well: before the death scene
+WC mem funeral  the funeral's code loaded, before its conversation
 ```
 
 Differences between consecutive lines are the cost of each step.
@@ -665,12 +700,8 @@ The room each line names stays an estimate until its own log shows
 it - except the flight's, whose room is now measured. The clean
 build's table (12.1) is the reference - `ready` 96,896 and
 `landed` 64,896 are the menus' and the post-flight numbers that
-must not drift down between sorties. Music and sound are the next
-big ask - the plan keeps their room in the menus whole, and in a
-flight it must come out of the cockpit claim or one of 12.6's
-levers; plan from the start with the small variant (song buffers
-sized for the largest in-flight song, 13.3 KB; the long title track
-loaded only in the menus).
+must not drift down between sorties. Music and sound need far less than
+this table expected, because the songs are read in pieces (12.1).
 
 The tables step (29 KB at `ready`) is larger than its files suggest
 (types 9 KB, AI 2 KB, fonts 8 KB) and has not been looked into;

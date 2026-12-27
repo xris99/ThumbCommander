@@ -352,15 +352,15 @@ becomes 1; the flight code reads that flag.
 | 39 | 17 | loop, exits | medal ceremony, medals 0 and 1 |
 | 40 | 17 | loop, exits | medal ceremony, medals 2 and 4 |
 
-The port keeps one phase-owned player in `MainGame`; it does not create
-a second audio module in each scene. The scene entry points request the
+Outside the flight the port keeps one phase-owned player in `MainGame`; it
+does not create a second audio module in each scene. The scene entry points request the
 tracks above: intro 19, title/main menu 23, briefing 25, flight plan 26,
 hangar 27, launch/fly-off 28, landing 29, bar/kill board 30, ejection
 31, death/funeral 32 (branches 0/1), debriefing and "Meanwhile" 33/34,
 barracks/service record 35, and medal pages 38/39/40. Options keeps the
 current scene's track. The colonel's office (track 36) is not implemented
 yet. A missing scene-art file no longer suppresses the requested music.
-Flight tracks 0-18 are deliberately not started.
+The flight has its own player for tracks 0-18 (8.7).
 
 On the PC the shared player outputs mono signed 16-bit PCM at 15,625 Hz
 on pygame channel 1 in 512-sample blocks. It starts an idle channel with
@@ -449,15 +449,36 @@ Launch: the launch scene plays track 28; `LaunchPlayerShip` then
 queues `changetrack()` so the cruise music follows the fanfare
 (`src/launch.c`). Landing starts track 29 at once.
 
-### What the port already has for this
+The first question of the Kilrathi branch is asked before the victim
+counts as lost. So the last enemy of a fight does not get stinger 10 if he
+dies nearby; that one is for a ship that was running away or far off.
 
-Everything the rules read exists in `world.py` / `ai.py`:
-`World.damage_level`, `Brain.missile_on_tail`, `detect_enemy_tail`,
-`enemies_left`, the player's mission type and current objective,
-`explode(attacker, victim)`. A `music.py` with `gametrack`,
-`changetrack` and `new_space_music_changes` is perhaps 80 lines and
-can be written and unit-tested (it only produces track numbers)
-before any sound exists.
+### In the port
+
+`wctune.py` has all of it: `Tune.turn` is `gametrack` with the missile
+shortcut, `cruise` is `changetrack`, `ship_lost` is
+`new_space_music_changes`. It runs once a game turn; the 16 frames are 16
+turns, 1.6 seconds. `World.explode` notes the first ship lost in a turn for
+it. It never touches the game's random numbers: a flight goes the same way
+with and without music.
+
+`MusicPlayer.queue_music` is the queue of 8.5 with room for one song. The
+change itself happens in the sequencer, at the very tick at which the old
+song ends.
+
+Music and effects share the nine voices of one chip, as on the original's
+sound card (wc1-re gives each a chip of its own). An effect takes a free
+voice, else the song's oldest note; a song never takes a voice from an
+effect. The songs play 6 dB softer in flight than in the menus
+(`EffectPlayer.SOFTER`): most of them are louder than an explosion.
+
+The option is `FLIGHT MUSIC` in the options and `Music` in the flight
+computer, the same setting (`music` in `wc_settings.json`). `SOUND` off
+silences it as well. Switching it in flight builds the player anew, with
+or without the music's code and buffers.
+
+`tool/wc1_check.py` tests the rules, and that every flight song fits the
+buffers and gives way to the next one.
 
 ## 8.8 Differences in Kilrathi Saga
 

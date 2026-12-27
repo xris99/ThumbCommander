@@ -104,6 +104,7 @@ class Output:
     def _init_output(self):
         self.x = X
         self.q = Q
+        self.tab = TAB
 
     def _show_volume(self):
         if _player is self:

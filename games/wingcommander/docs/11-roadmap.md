@@ -46,14 +46,7 @@ is still green.
 
 ## 2. Music decisions (8.7) - PC
 
-`music.py` with `gametrack`, `changetrack`,
-`new_space_music_changes`, the missile-lock shortcut, and a command
-queue with the "ignored if queued or unchanged" rule. Output for now:
-a log of `(tick, track, mode)`.
-
-Done when: unit tests cover each branch of both functions; a
-self-play log shows cruise -> combat -> stinger -> cruise ->
-homeward tracks in a plausible order.
+Done, December 2026: `wctune.py`, with its test in `tool/wc1_check.py`.
 
 ## 3. Talking heads (chapter 5) - PC, then device for RAM
 
@@ -133,8 +126,8 @@ track and produce non-zero PCM through pygame's mixer; FM flight effects
 also render non-zero PCM, and the uninstrumented self-play and mission
 checks pass. These are dummy-mixer/PCM checks, not proof of physical
 speaker audibility. Register-level comparison, full interactive audible-flow
-verification and the device measurements below remain open. Flight
-background music remains disabled for now, as requested.
+verification and the device measurements below remain open. The flight
+has music since December 2026.
 
 ## 7. Sound: sequencer and driver (chapters 8, 10) - PC
 
@@ -152,11 +145,10 @@ running your DOS data: it plays these songs through the same driver).
 ## 8. Sound on the device (chapter 10) - device
 
 Measure the FM renderer on the device, check the late-sample counter,
-and verify phase-owned module unloading and RAM use. Out-of-flight
-music and the original flight effects are implemented; flight
-background music stays disabled until the owner requests it.
+and verify phase-owned module unloading and RAM use. Music and the
+original flight effects are implemented, in flight as well.
 
-Done when: out-of-flight music and flight effects run at a steady frame
+Done when: music and flight effects run at a steady frame
 rate, the late-sample counter stays at zero through a dogfight, and the
 original effects pass the device checks without exceeding the memory
 budget.

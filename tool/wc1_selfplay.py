@@ -178,6 +178,24 @@ def main():
         return r
     talk.Talk.load_face = load_face
 
+    # A face needs up to 18 KB in one piece. On the device there is only
+    # room for it if Game.mission has let go of the flight's world, its
+    # objects and its module, before the conversation (docs/12 12.1).
+    import wcdata
+    real_head = wcdata.Head.__init__
+
+    def head_init(self, face):
+        f = sys._getframe(1)
+        while f is not None:
+            if f.f_code.co_name == 'mission':
+                for name, v in f.f_locals.items():
+                    if type(v).__name__ == 'World' or \
+                            getattr(v, '__name__', '') == 'world':
+                        state['held'] = name
+            f = f.f_back
+        real_head(self, face)
+    wcdata.Head.__init__ = head_init
+
     real_init = flight.Flight.__init__
 
     def init(self, *a, **k):
@@ -541,6 +559,11 @@ def main():
         heads = state.get('heads', [])
         if not heads:
             print('[selfplay] FAILED: no talking head was shown')
+            code = 1
+        if 'held' in state:
+            print('[selfplay] FAILED: a talking head was loaded while '
+                  'mission() still held the flight\'s world as',
+                  state['held'])
             code = 1
         elif state.get('head_px') and min(state['head_px']) < 100:
             print('[selfplay] FAILED: talking-head picture was black')

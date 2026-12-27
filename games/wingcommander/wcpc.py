@@ -33,7 +33,7 @@ class Output:
         self.x = array('i', [0] * wcfm.STATE_WORDS)
         self.q = array('i', [0] * QUEUE)
         self._out = array('h', [0] * RING)
-        self._tab, self._rates = wcfm.tables()
+        self.tab, self._rates = wcfm.tables()
         self._taken = 0
         # as loud as the original's songs were recorded, times two; no
         # high pass, unlike on the Thumby
@@ -57,7 +57,7 @@ class Output:
                     # Before a block begins, have its events in the queue.
                     if not x[160] and not x[161]:
                         self._advance(1)
-                    wcfm.work(x, self.q, self._out, self._tab, self._rates)
+                    wcfm.work(x, self.q, self._out, self.tab, self._rates)
                 out[i] = self._out[self._taken & (RING - 1)]
                 self._taken += 1
             return out

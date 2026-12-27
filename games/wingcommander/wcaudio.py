@@ -8,7 +8,8 @@ differs: wcout.py (core 1 and PWM) or wcpc.py (pygame).
 
   wcaudio.Player        this file: the driver, silent on its own
   wcmusic.MusicPlayer   songs, for the menus and scenes
-  wcsfx.EffectPlayer    the 36 effects, for the flight
+  wcsfx.EffectPlayer    the 36 effects, for the flight; with music it is
+                        a MusicPlayer as well
 
 Assets, written by tool/wc1/audio.py: tim.wc (the 48-byte timbre records),
 sfx.wc (effect records), mus.wc (songs).
@@ -33,12 +34,8 @@ else:
 # Time runs in blocks of 16 samples at 15,625 Hz: 1.024 ms.
 BLOCKS = 15625                  # 16 times the blocks of a second
 VOICES = const(9)               # as many as the chip has
-
-# OPL frequency numbers, one octave (the thirteenth entry is intentional)
-FNUM = (485, 514, 544, 577, 611, 647, 686,
-        727, 770, 816, 864, 915, 970)
-# opl_key_scale_atten: attenuation by the top 4 bits of the number
-KEY_SCALE = b'\x00\x18\x20\x25\x28\x2b\x2d\x2f\x30\x32\x33\x34\x35\x36\x37\x38'
+SONG = const(26)                # channels of a song: MIDI 0..8, percussion
+                                # 9..25; those behind are for effects
 
 # Original 77-note percussion maps (OriginFxMapPercussionNote): channel
 # (zero = not a percussion note), pitch, and the 17 channels' programs.
@@ -77,21 +74,19 @@ _LEVEL_REG = const(14)          # register 0x40, modulator and carrier
 _SINCE = const(16)              # song time of the note
 _VS = const(17)
 
-# The fields of wcfm's queue
-_FREQ = const(0)
+# The fields of wcfm's queue that are written here
 _CONFIG = const(1)
-_RATES = const(2)               # and 3 for the carrier
-_LEVELS = const(4)
 _KEYED = const(5)
 _WAIT = const(127)
 
-# One channel: 5 words of Player.c
+# One channel: 6 words of Player.c
 _C_PROGRAM = const(0)
 _C_VOLUME = const(1)
 _C_BEND = const(2)              # centred at zero
 _C_MOD_RATE = const(3)          # -1: timbre not looked up yet
 _C_MOD_DEPTH = const(4)
-_CS = const(5)
+_C_RANGE = const(5)             # of the bend
+_CS = const(6)
 
 
 def percussion_note(note):
@@ -105,7 +100,8 @@ def percussion_note(note):
 
 
 class Player(Output):
-    CHANNELS = 26               # MIDI 0..8 and percussion 9..25
+    CHANNELS = SONG
+    SOFTER = 0                  # for a song's notes, in steps of 0.75 dB
 
     def __init__(self, start_output=True):
         self.music_playing = False
@@ -115,7 +111,7 @@ class Player(Output):
         self._output = False
         self._output_error = None
         self._lock = _thread.allocate_lock()
-        self._init_output()     # self.x and self.q: wcfm's state and queue
+        self._init_output()     # self.x, q and tab: wcfm's state, queue, table
         self.v = array('i', [0] * (VOICES * _VS))
         self.c = array('i', [0] * (self.CHANNELS * _CS))
         for off in range(0, VOICES * _VS, _VS):
@@ -135,7 +131,7 @@ class Player(Output):
         for i in range(self.CHANNELS):
             self.c[i * _CS + _C_VOLUME] = 255
             self._set_program(i, PERCUSSION_PROGRAM[i - 9]
-                              if i >= 9 else self.programs[0])
+                              if 9 <= i < SONG else self.programs[0])
         if start_output:
             self._start_output()
 
@@ -230,13 +226,14 @@ class Player(Output):
         if self.c[c + _C_MOD_RATE] < 0:
             self.c[c + _C_MOD_RATE] = self.bank[t + 16]
             self.c[c + _C_MOD_DEPTH] = self.bank[t + 17]
+            self.c[c + _C_RANGE] = self.bank[t + 14]
         return t
 
     def _bend(self, channel, value):
         self.c[channel * _CS + _C_BEND] = value
         for off in range(0, VOICES * _VS, _VS):
             if self.v[off + _KEY] and self.v[off + _CHANNEL] == channel:
-                self._frequency(off)
+                self._pitch(off // _VS)
 
     def _controller(self, channel, controller, value):
         """OriginFxApplyControlChange. Panning (10) has no meaning here."""
@@ -259,23 +256,29 @@ class Player(Output):
     def _control_change(self, channel, controller, value):
         # MIDI channel 9 stands for all the percussion channels
         if channel == 9:
-            for pseudo in range(10, self.CHANNELS):
+            for pseudo in range(10, SONG):
                 self._controller(pseudo, controller, value)
         self._controller(channel, controller, value)
 
     # ---------------------------------------------------------------- notes
     def _choose_voice(self):
-        """The free voice released longest ago, else the oldest note."""
+        """The free voice released longest ago, else the oldest note of
+        the song, else the oldest effect that shares the chip with it."""
         v = self.v
-        free = held = -1
+        free = held = effect = -1
         for off in range(0, VOICES * _VS, _VS):
             age = v[off + _AGE]
-            if v[off + _KEY]:
+            if not v[off + _KEY]:
+                if free < 0 or age < v[free + _AGE]:
+                    free = off
+            elif v[off + _CHANNEL] < SONG:
                 if held < 0 or age < v[held + _AGE]:
                     held = off
-            elif free < 0 or age < v[free + _AGE]:
-                free = off
-        return free if free >= 0 else held
+            elif effect < 0 or age < v[effect + _AGE]:
+                effect = off
+        if free >= 0:
+            return free
+        return held if held >= 0 else effect
 
     def _note_on(self, channel, note, velocity):
         t = self._channel_timbre(channel * _CS)
@@ -310,9 +313,9 @@ class Player(Output):
                    (self._mode(m) << 12) | (self._mode(c) << 20) |
                    ((bank[t + 4] & 3) << 16) | ((bank[t + 9] & 3) << 18))
         self._levels(off, t)
-        v[off + _BLOCK] = -1            # have _frequency send the levels
+        v[off + _BLOCK] = -1            # have _pitch send the levels
         v[off + _KEY_CODE] = -1         # and rates as well
-        self._frequency(off)
+        self._pitch(off // _VS)
         self._send(code + _KEYED, 1)
 
     def _mode(self, reg):
@@ -325,16 +328,20 @@ class Player(Output):
         bank = self.bank
         soft = 63 - v[off + _VELOCITY]
         volume = self.c[v[off + _CHANNEL] * _CS + _C_VOLUME]
+        softer = self.SOFTER if v[off + _CHANNEL] < SONG else 0
         reg = bank[t + 6]
         sense = min(7, bank[t + 12])
         total = 63 - (reg & 63) - (soft >> (7 - sense))
         total = 63 - (volume * total >> 8)
-        v[off + _LEVEL_REG + 1] = (reg & 0xC0) | max(0, min(63, total))
+        v[off + _LEVEL_REG + 1] = (reg & 0xC0) | \
+            min(63, max(0, total) + softer)
         reg = bank[t + 1]
         sense = min(7, bank[t + 13])
         if sense:
             total = (reg & 63) + (soft >> (7 - sense))
             reg = (reg & 0xC0) | max(0, min(63, total))
+        if softer and bank[t + 10] & 1:         # this one is heard as well
+            reg = (reg & 0xC0) | min(63, (reg & 63) + softer)
         v[off + _LEVEL_REG] = reg
 
     def _release(self, off):
@@ -362,114 +369,22 @@ class Player(Output):
             t = self._next_layer(t)
 
     def _all_notes_off(self, channel):
-        """Release the notes of one channel, or of all (-1)."""
+        """Release the notes of one channel, or of the song (-1)."""
         v = self.v
         for off in range(0, VOICES * _VS, _VS):
-            if v[off + _KEY] and (channel < 0 or
-                                  v[off + _CHANNEL] == channel):
+            c = v[off + _CHANNEL]
+            if v[off + _KEY] and (c == channel or channel < 0 and c < SONG):
                 self._release(off)
-
-    def _frequency(self, off):
-        """OriginFxWriteVoiceFrequency. Sends the levels and rates too
-        when the note's place on the keyboard changes them."""
-        v = self.v
-        t = v[off + _TIMBRE]
-        c = v[off + _CHANNEL] * _CS
-        # Key tracking is a signed byte: negative reverses the scale.
-        pitch = (v[off + _NOTE] - 60) * 256
-        track = self.bank[t + 39]
-        if track >= 128:
-            pitch = -pitch
-            track = 255 - track
-        pitch = (pitch >> track) + 15360 + v[off + _PITCH] + \
-            v[off + _VIB] + self._s16(t + 36)
-        bend = self.c[c + _C_BEND]
-        if bend:
-            pitch += bend * self.bank[
-                self._timbre(self.c[c + _C_PROGRAM]) + 14] >> 8
-        note = (pitch >> 8) + 6
-        i = note % 12
-        fnum = FNUM[i] + (FNUM[i + 1] - FNUM[i]) * (pitch & 255) // 256
-        block = max(0, min(7, note // 12 - 2))
-        code = off // _VS * 8
-        if block != v[off + _BLOCK] or fnum >> 6 != v[off + _FNUM] >> 6:
-            level = 0
-            for k in (_LEVEL_REG, _LEVEL_REG + 1):
-                reg = v[off + k]
-                level = (level << 10) + ((reg & 63) << 3)
-                scale = (reg >> 7) | ((reg >> 5) & 2)
-                if scale:
-                    level += max(0, KEY_SCALE[fnum >> 6] -
-                                 8 * (7 - block)) << scale
-            self._send(code + _LEVELS, level)
-            key = block * 2 + (fnum >> 9)
-            if key != v[off + _KEY_CODE]:
-                v[off + _KEY_CODE] = key
-                self._set_rates(code, t, key)
-        elif fnum == v[off + _FNUM]:
-            return
-        v[off + _FNUM] = fnum
-        v[off + _BLOCK] = block
-        self._send(code + _FREQ, block << 10 | fnum)
-
-    def _set_rates(self, code, t, key):
-        """Attack, decay and release, faster for higher notes."""
-        bank = self.bank
-        for k in (_RATES, _RATES + 1):
-            scale = key if bank[t] & 16 else key >> 2
-            r = bank[t + 2]
-            word = min(63, (r >> 4) * 4 + scale) if r > 15 else 0
-            r &= 15
-            word = word << 6 | (min(63, r * 4 + scale) if r else 0)
-            r = bank[t + 3] & 15
-            word = word << 6 | (min(63, r * 4 + scale) if r else 0)
-            r = bank[t + 3] >> 4
-            self._send(code + k, word << 5 | (31 if r == 15 else r))
-            t += 5
 
     # ------------------------------------------------------- 60 Hz service
     def _service(self):
         """OriginFxService: pitch envelopes and the driver's vibrato."""
-        v = self.v
-        bank = self.bank
-        for off in range(0, VOICES * _VS, _VS):
-            t = v[off + _TIMBRE]
-            if not v[off] or t < 0:
-                continue
-            if not self.x[off // _VS * 16] and 0 < \
-                    ((self.x[164] - v[off + _SINCE]) & 0x3FFFFFFF) < \
-                    0x20000000:
-                v[off] = 0              # it has played and is silent now
-                continue
-            changed = False
-            stage = v[off + _PITCH_STAGE]
-            if stage != 1 and stage < 5:
-                # release, then the three timed stages
-                r = t + (32 if stage == 0 else stage * 4 + 12)
-                rate = bank[r] | (bank[r + 1] << 8)
-                target = self._s16(r + 2)
-                value = v[off + _PITCH]
-                if abs(target - value) < rate:
-                    value = target
-                    v[off + _PITCH_STAGE] = stage + 1
-                elif value < target:
-                    value += rate
-                else:
-                    value -= rate
-                changed = value != v[off + _PITCH]
-                v[off + _PITCH] = value
-            c = v[off + _CHANNEL] * _CS
-            rate = self.c[c + _C_MOD_RATE]
-            if rate > 0:
-                phase = (v[off + _VIB_PHASE] + rate) & 255
-                v[off + _VIB_PHASE] = phase
-                if 63 < phase < 192:            # a triangle, -64 .. 64
-                    phase = (128 - phase) & 255
-                if phase > 127:
-                    phase -= 256
-                value = self.c[c + _C_MOD_DEPTH] * phase >> 4
-                if value != v[off + _VIB]:
-                    v[off + _VIB] = value
-                    changed = True
-            if changed:
-                self._frequency(off)
+        self._pitch(-1)
+
+    def _pitch(self, voice):
+        """Send the frequency of one voice; -1 is the service of all."""
+        for _ in range(1000):
+            if wcfm.pitch(self.x, self.q, self.tab, self.v, self.c,
+                          self.bank, voice):
+                return
+            self._make_room()

@@ -81,7 +81,7 @@ def menu(title, items, sel=0, backdrop_=False, hint=None, pic=None):
     wait_release()
     if backdrop_:
         G.dim_rows(fb, 0, 128)
-        rows = min(n, 9)
+        rows = min(n, 10)
     ph = rows * 10 + 18
     py = (128 - ph) // 2 if backdrop_ else 0
     dirty = True
@@ -97,8 +97,9 @@ def menu(title, items, sel=0, backdrop_=False, hint=None, pic=None):
             else:
                 display.fill(0)
                 if pic and backdrop(pic, 16):
+                    # half as bright, and a quarter behind the text
                     G.dim_rows(fb, 16, 112)
-                    G.dim_rows(fb, 16, 112)
+                    G.dim_rows(fb, 16, min(112, 17 + 10 * min(n, rows)))
                 frame_title(title)
                 y = 16
                 x = 4

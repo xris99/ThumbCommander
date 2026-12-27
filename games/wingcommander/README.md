@@ -48,7 +48,11 @@ The converted pack is about 3 MB.
 | B + Left / Right  | roll                                        |
 | RB / LB           | set speed up / down                         |
 | LB + RB           | afterburner                                 |
-| MENU              | flight computer: autopilot, nav map, communications, gun and missile selection, cockpit on/off, eject |
+| MENU              | flight computer: autopilot, nav map, communications, gun and missile selection, cockpit on/off, music on/off, eject |
+
+Conversations run by themselves; A goes on at once, B leaves. The options
+have a page each for the flight, the sound and the buttons; every button
+but MENU can be given another action.
 
 On the PC: arrows, `Y` = A, `X` = B, `A` / `S` = LB / RB, `Esc` = MENU.
 
@@ -87,10 +91,11 @@ of `world.py` and `ai.py` for the mapping):
 
 ## What is different
 
-- No talking heads, animations, cutscenes or music. Conversations are
-  shown as text in the speaker's colour over the room picture. The
-  sound effects are synthesised by the converter (the PC original has
-  no samples).
+- Music and sound effects are the AdLib versions, played by an
+  emulation of that card's chip. In flight the music follows the
+  original's rules: cruise, fight, the way home, and a few bars for
+  every ship lost. Options -> Sound -> Flight music, or Music in the flight
+  computer, switches it.
 - The picture is 128x96 with square pixels (the original 320x200 has
   1:1.2 pixels); messages, speeds, gun energy, fuel and missiles moved
   from the cockpit art into the bars above and below it.
@@ -134,8 +139,8 @@ docs/                            developer handbook - start at docs/README.md
 [docs/README.md](docs/README.md) is a handbook for whoever develops
 this further: how wc1-re is organised, the original file formats, the
 converter, how the game works inside, and specifications for what is
-still missing - talking heads, cutscenes, the radio, the original
-music and sound effects - with a roadmap.
+still missing - the medal ceremony, the colonel's office, most of the
+radio - with a roadmap.
 
 ## Testing
 
@@ -184,12 +189,12 @@ second, each showing the world part of the way between the last two
 turns, so motion is smooth without guessing ahead. Device and PC
 therefore fly at the same speed.
 
-Options -> Speed selects `original` (10 turns per second), `1.25x`,
+Options -> Flight -> Speed selects `original` (10 turns per second), `1.25x`,
 `1.5x` or `2x` (20, the default cap of Kilrathi Saga on Windows).
 After each flight the log shows what was reached:
-`WC rate pictures/s 24.4 turns/s 9.8 slow 7 worst 100ms sound 1`
-(`slow`: frames over 50 ms, `worst`: the longest one, `sound`: sound
-effects on). If the device cannot keep up,
+`WC rate pictures/s 24.4 turns/s 9.8 slow 7 worst 100ms sound 1 music 1`
+(`slow`: frames over 50 ms, `worst`: the longest one, `sound` and
+`music`: 1 if the flight had them). If the device cannot keep up,
 the game slows down rather than skipping turns.
 
 ## License

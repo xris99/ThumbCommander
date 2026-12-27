@@ -16,14 +16,16 @@ songs in the background, on the second core if possible.
 |--------|---------|-----|
 | `wcaudio.py` | both | the driver: channels, voice choice, pitch, levels, 60 Hz service; writes settings, key on / off and waits into a queue |
 | `wcmusic.py` | both | the sequencer; reads the song from `mus.wc` in 64-byte pieces per track instead of holding it (the title song has 22 KB) |
-| `wcsfx.py` | both | the 36 effects |
-| `wcfm.py` | both | the chip in viper: `work()` reads the queue and makes the samples, 16 at a time |
+| `wcsfx.py` | both | the 36 effects; in a flight with music it builds on `wcmusic.py`, so that one player does both |
+| `wctune.py` | both | which song the flight plays (8.7) |
+| `wcfm.py` | both | in viper: the chip, `work()`, which reads the queue and makes the samples, 16 at a time; and the busiest parts of the driver, `pitch()` and `due()` |
 | `wcout.py` | device | the output: starts core 1's program, PWM on pin 23, the timer |
 | `wcpc.py` | PC | the output: pygame; never deployed |
 
 **Core 0 runs the driver, core 1 makes the sound.** A 60 Hz timer on
 core 0 calls `wcout._pump`, which writes the next events into a queue of
-256 words, 130 ms ahead (40 ms for effects). Core 1 runs `wcfm.work`: it
+256 words, 130 ms ahead (40 ms for effects, 65 ms for effects with
+music). Core 1 runs `wcfm.work`: it
 sets the PWM to the next sample every 64 us and in between does one step,
 which reads the queue, adds one voice to the block of 16 samples, or hands
 the block out. If the queue runs empty, because core 0 is busy, the notes
@@ -81,6 +83,14 @@ bands up to 4 kHz are within 1 dB, song 19 ends at the same time. Above
 4 kHz there are 3 to 5 dB too much, from aliasing at 15,625 Hz.
 Envelopes step every 16 samples; the percussion mode of the chip is not
 emulated (one timbre uses it).
+
+**The driver in flight.** Counted in bytecodes, on the PC: the flight itself
+needs some 500,000 a second. The driver in Python needed 70,000 for
+effects alone and up to 265,000 with a song, two thirds of it in the 60 Hz
+service, because nearly every voice has a vibrato. That is `wcfm.pitch`
+now, and `wcfm.due` looks for the next event of the tracks: 25,000 for
+effects, 50,000 to 105,000 with a song. All 41 songs and 36 effects give
+the same samples as before.
 
 **Cost.** The longest step of `work` is about 35 us at 250 MHz, estimated
 from the measured load of the first version; a block needs at most eleven

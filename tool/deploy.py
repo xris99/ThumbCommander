@@ -165,14 +165,15 @@ GAMES = {
         'modules': {
             'common': [GAME_ENTRY, 'MainGame.py',
                        'world.py', 'ai.py',
-                       'flight.py', 'options.py',
-                       'talk.py', 'scene.py', 'campaign.py',
+                       'flight.py', 'options.py', 'wckeys.py',
+                       'talk.py', 'roomseq.py', 'scene.py', 'campaign.py',
                        'ui.py', 'wcdata.py', 'wcgfx.py', 'wcmath.py',
                        'sky.py', 'scramble.py', 'launchseq.py',
                        'deathseq.py', 'ejectseq.py', 'funeralseq.py',
                        'titleseq.py', 'introfx.py',
                        # sound; wcpc.py is the PC's output only
                        'wcaudio.py', 'wcmusic.py', 'wcsfx.py',
+                       'wctune.py',
                        'wcfm.py', 'wcout.py',
                        # pixel loops; if wcasm.py ever fails to compile,
                        # leave it out: wcpix.py does the same, slower

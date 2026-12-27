@@ -28,7 +28,7 @@ import wcdata as D
 import world as W
 import ai
 import sky
-import options      # the key map the player edits in the options menu
+import wckeys as keys   # the key map the player edits in the options menu
 
 # Game time. One game turn (World.update) is a tenth of a second: the
 # original's numbers are per turn and read "times ten per second" - its
@@ -106,8 +106,11 @@ def stick_knob(st_x, st_y):
 
 
 # Free heap below which a flight stays silent: the effects player takes
-# some 10 KB, and the flight must keep the rest.
+# some 10 KB, and the flight must keep the rest. Below MUSIC_ROOM it has
+# effects but no music, which takes some 8 KB more.
 AUDIO_ROOM = 26000
+MUSIC_ROOM = 34000
+MUSIC_TRACKS = 13               # the most any flight song (0 to 18) has
 
 
 def num(n):
@@ -133,6 +136,7 @@ class Flight:
         self.opts = opts
         self.sfx = sfx
         self.audio = None
+        self.tune = None                # wctune.Tune: the flight has music
         self.rapid_fire_tag = 0
         self.afterburner_sound_deadline = 0
         self.damage_alarm = False
@@ -216,29 +220,51 @@ class Flight:
         self.locked = False
         self.auto_blink = 0
 
-    # --- phase-owned FM effects ------------------------------------------------
+    # --- phase-owned FM sound --------------------------------------------------
     def open_audio(self):
-        """Load the effects player and start its output. Called before the
-        first turn: at the first shot it would hold up the fight."""
+        """Load the player for the effects and, if the option is on, the
+        music, and start its output. Called before the first turn: at the
+        first shot it would hold up the fight. What the music needs is all
+        claimed here. If there is no room for it, the flight has effects
+        only."""
         if not self.sfx or self.audio is not None:
             return
+        if self.opts.get('music', 1):
+            try:
+                self._load_audio(True)
+                return
+            except Exception as exc:
+                print('WC audio: no flight music:', repr(exc))
+            self._close_audio()
         try:
-            collect()
-            if mem_free() < AUDIO_ROOM:
-                raise MemoryError('%d bytes free' % mem_free())
-            import wcsfx
-            audio = wcsfx.EffectPlayer(start_output=False)
-            del wcsfx
-            self.audio = audio
-            if audio.effects is None:
-                raise OSError('no tim.wc or sfx.wc')
-            audio.set_volume(self.opts.get('volume', 75))
-            if not audio._start_output():
-                raise audio._output_error
-            collect()
-            print('WC mem effects', mem_free())
+            self._load_audio(False)
         except Exception as exc:
             self._audio_failed(exc)
+
+    def _load_audio(self, music):
+        collect()
+        if mem_free() < (MUSIC_ROOM if music else AUDIO_ROOM):
+            raise MemoryError('%d bytes free' % mem_free())
+        if music:
+            import wcmusic          # noqa: before wcsfx, which builds on it
+            del wcmusic
+        import wcsfx
+        audio = wcsfx.EffectPlayer(start_output=False)
+        del wcsfx
+        self.audio = audio
+        if audio.effects is None:
+            raise OSError('no tim.wc or sfx.wc')
+        audio.set_volume(self.opts.get('volume', 75))
+        if music:
+            audio.reserve(MUSIC_TRACKS)
+            import wctune
+            self.tune = wctune.Tune(self.w, self.brain, audio)
+            del wctune
+        if not audio._start_output():
+            raise audio._output_error
+        collect()
+        print('WC mem', 'music and effects' if music else 'effects',
+              mem_free())
 
     def _audio_failed(self, exc):
         # Say why, and do not try again at every shot.
@@ -248,7 +274,7 @@ class Flight:
 
     def _close_audio(self):
         audio = self.audio
-        self.audio = None
+        self.audio = self.tune = None
         try:
             if audio is not None:
                 audio.close()
@@ -257,8 +283,8 @@ class Flight:
         del audio
         # No Flight method keeps a module-global reference to these. wcfm
         # and wcout stay: core 1 uses wcout as long as the game runs.
-        sys.modules.pop('wcsfx', None)
-        sys.modules.pop('wcaudio', None)
+        for name in ('wctune', 'wcsfx', 'wcmusic', 'wcaudio'):
+            sys.modules.pop(name, None)
         collect()
 
     def _play_sound(self, event):
@@ -936,16 +962,16 @@ class Flight:
         """Note the button events of this frame. Turns come less often
         than frames, and a tap that begins and ends between two turns
         must not be lost; controls() uses up what is noted here."""
-        sh = options.shift_down()
+        sh = keys.shift_down()
         if sh:
             self.l_b = True
-        if options.key(options.TGT).justPressed() and (
-                not options.SHIFT_REQ[options.TGT] or sh):
+        if keys.key(keys.TGT).justPressed() and (
+                not keys.SHIFT_REQ[keys.TGT] or sh):
             self.l_up = True
-        if options.key(options.AUTO).justPressed() and (
-                not options.SHIFT_REQ[options.AUTO] or sh):
+        if keys.key(keys.AUTO).justPressed() and (
+                not keys.SHIFT_REQ[keys.AUTO] or sh):
             self.l_dn = True
-        if options.wanted(options.FIRE):
+        if keys.wanted(keys.FIRE):
             self.l_a = True
 
     def controls(self):
@@ -954,11 +980,11 @@ class Flight:
         p = w.o[0]
         f = self.T.f
         t = p.typ
-        up = options.key(options.M_UP).pressed()
-        dn = options.key(options.M_DOWN).pressed()
-        lf = options.key(options.M_LEFT).pressed()
-        rt = options.key(options.M_RIGHT).pressed()
-        b = options.shift_down()
+        up = keys.key(keys.M_UP).pressed()
+        dn = keys.key(keys.M_DOWN).pressed()
+        lf = keys.key(keys.M_LEFT).pressed()
+        rt = keys.key(keys.M_RIGHT).pressed()
+        b = keys.shift_down()
         # The pilot stick for the hand overlay, read off the mapped
         # keys - the art mirrors the MOVE lines of the mapping, so a
         # remap moves the stick with them, and it is unaffected by the
@@ -1007,8 +1033,8 @@ class Flight:
         # Read both roll buttons even when shift is not held.  Otherwise
         # a short-circuit read leaves their PC edges pending and a later
         # shifted turn can inherit an old tap.
-        roll_l = options.key(options.ROLL_L).pressed()
-        roll_r = options.key(options.ROLL_R).pressed()
+        roll_l = keys.key(keys.ROLL_L).pressed()
+        roll_r = keys.key(keys.ROLL_R).pressed()
         if b:
             # Roll is a shifted gesture whatever SHIFT_REQ says for
             # it: the MOVE LEFT and RIGHT lines already drive yaw
@@ -1039,7 +1065,7 @@ class Flight:
                 want_y = -f[D.T_YAW][t]
         # Sample FIRE even when the latch already requests guns; the latch
         # is game state, not a reason to strand the button's input edge.
-        fire = options.wanted(options.FIRE)
+        fire = keys.wanted(keys.FIRE)
         if self.l_a:
             fire = True
         self.l_b = self.l_up = self.l_dn = self.l_a = False
@@ -1050,14 +1076,14 @@ class Flight:
         # The bumpers, read through the mapping. Afterburner outranks
         # throttle outranks brake, as the old LB + RB / RB / LB chain
         # did; the gesture itself is the shift key plus the ABURN line
-        # now (options.py header), so both bumpers together on their
+        # now (wckeys.py header), so both bumpers together on their
         # default keys brake and throttle at once and net out to
         # nothing.
         # Read every bumper action before choosing the priority branch.
         # The branch itself still gives afterburner, then throttle, then brake.
-        aburn = options.wanted(options.ABURN)
-        throttle = options.wanted(options.THROTTLE)
-        brake = options.wanted(options.BRAKE)
+        aburn = keys.wanted(keys.ABURN)
+        throttle = keys.wanted(keys.THROTTLE)
+        brake = keys.wanted(keys.BRAKE)
         if aburn:
             if p.fuel > 0:
                 # your_afterburner: eight turns initially, then a two-turn
@@ -1081,7 +1107,7 @@ class Flight:
             w.celerate(p, 0x100)
         elif brake:
             w.celerate(p, -0x100)
-        if w.result == 0 and options.wanted(options.EJECT):
+        if w.result == 0 and keys.wanted(keys.EJECT):
             # EJECT by button, straight out as ThumbCommander's EJECT
             # key does; the flight computer's EJECT keeps its confirm
             # (pause() below).
@@ -1137,6 +1163,8 @@ class Flight:
                     for event in w.sfx:
                         self._play_sound(event)
                 del w.sfx[:]
+            if self.tune is not None:
+                self.tune.turn()
             if w.shake == 3 and rumble and self.opts.get('rumble', 1):
                 rumble(40)
             if w.tick % 64 == 0:
@@ -1169,6 +1197,7 @@ class Flight:
                 b'Guns', b'Missiles',
                 b'Cockpit: on' if self.opts.get('cockpit', 1)
                 else b'Cockpit: off',
+                b'Music: on' if self.tune is not None else b'Music: off',
                 b'Eject', b'Abort mission'], sel, True)
             if sel <= 0:
                 return 0
@@ -1188,14 +1217,28 @@ class Flight:
                 self.opts['cockpit'] = 0 if self.opts.get('cockpit', 1) else 1
                 self.load_cockpit()
             elif sel == 7:
+                self.toggle_music()
+            elif sel == 8:
                 self.draw()
                 if ui.menu(b'EJECT?', [b'No', b'Yes, eject'], 0, True) == 1:
                     return W.R_EJECTED
-            elif sel == 8:
+            elif sel == 9:
                 self.draw()
                 if ui.menu(b'ABORT?', [b'No', b'Yes, give up'], 0,
                            True) == 1:
                     return W.R_ABORT
+
+    def toggle_music(self):
+        """The option 'flight music', from within the flight. The player
+        is built anew, with or without the music's code and buffers."""
+        self.opts['music'] = 0 if self.tune is not None else 1
+        self._close_audio()
+        self.open_audio()
+        if self.opts['music'] and self.tune is None:
+            if self.sfx:
+                ui.message(b'MUSIC', b'Not enough memory for the music.')
+            else:
+                ui.message(b'MUSIC', b'The sound is switched off.')
 
     def nav_map(self):
         w = self.w

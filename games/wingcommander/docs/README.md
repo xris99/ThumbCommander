@@ -5,8 +5,7 @@ another model). It explains where the game comes from, how its data is
 read and converted, how the running game works, and - in most detail -
 the parts that are **not built yet**: the radio and the hard-coded
 scenes that have not been started (6.2: medals, office, bar, barracks,
-endings). The FM menu/scene music and original flight effects now have
-phase-owned implementations; register-level and device validation remains.
+endings). Music and sound effects, in the menus and in flight, are built.
 
 Read `../README.md` first for what the game is and how to run it. Then:
 
@@ -32,11 +31,11 @@ Read `../README.md` first for what the game is and how to run it. Then:
 | Missions, campaign tree, scoring, promotions, medals (as text) | done, all 3 campaigns |
 | Flight model, weapons, damage, pilot AI, manoeuvres | done (see chapter 4 for what is simplified) |
 | 3-D view, cockpits, radar, displays | done |
-| Briefing / debriefing / bar conversations | text plus **talking heads** with lip sync, eye animation and the close-up backdrops; all branch tests work |
+| Briefing / debriefing / bar conversations | text plus **talking heads** with lip sync, eye animation and the close-up backdrops; the briefing room and the flight deck with everybody in them (5.9); lines go on by themselves; all branch tests work |
 | "Meanwhile..." scripted cutscenes between series | done (chapter 6 6.1); every object position checked step by step against the original interpreter |
 | Hard-coded cutscenes | first group done: hangar run, deck, launch door, fly-off, landing, death, ejection, stranded and funeral, plus the opening cinematic and the one graphics menu (chapter 6 6.2); medals, office, bar, barracks and endings not started |
 | Radio | four orders and a landing request with made-up lines; original table is converted (`comm.wc`) but unused (chapter 7) |
-| Music | FM menu/sequencer and out-of-flight cues implemented; PC self-play with converted assets passes; flight background music intentionally disabled; register/device validation pending |
+| Music | done: menus, scenes and flight, played by an FM synthesiser on the second core (chapters 8 and 10); in flight by the original's rules (8.7); with it the device draws about 19 pictures a second (12.1) |
 | Sound effects | original 36-record FM player and main flight mappings implemented; lock, menu and cutscene effects remain (chapter 9) |
 | Real hardware | runs on a ThumbyColor: menus, briefing, flight, landing, a second sortie. 63 KB of heap free while flying (chapter 12). **Frame rate has not been measured** |
 | Real MicroPython | confirmed by the same run |

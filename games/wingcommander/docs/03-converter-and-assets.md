@@ -71,6 +71,8 @@ All little-endian. Loaders are in `wcdata.py`.
 | `sh<NN>.wcs` | SHIPTYPE / SHIP .Vnn | sprite set, 37 views |
 | `scr<NN>.wcs` | SCRAMBLE.VGA 0-9 | sprite set, the hard-coded cutscene art (6.2) |
 | `pil<NN>.wcs` | PILOTANM.VGA 0-3 | sprite set, the pilot faces, the ejection seat, the ejected pilot and the hand on the flight stick the cockpit animates (6.2) |
+| `br0`-`br6.wcs` | BRIEFING.VGA 0-6 | sprite sets, the briefing room and the flight deck of the debriefing (5.9): room, colonel, podium, lips, pilots' bodies and heads (each full size, then 176/256 for the back row), deck; 97 KB. The close-ups are in `bdrop.wc` |
+| `bunks_128_96.COL.bin` | RECROOM.VGA 12 | the barracks, behind the menu aboard the carrier; `recroom_128_96` (section 0) is the bar |
 | `fun.wcs` | BRIEFING.VGA 9 | sprite set, the funeral composites: flag bearer, guard and rifle poses, casket, volley sparks, foreground trees, the talking-head overlays (6.2) |
 | `con.wcs` | PLANETS.VGA 0 | sprite set, the funeral's 38 constellation particles and stars, one to four pixels each (6.2; threshold per 3.1) |
 | `ms.wcs`, `fx<NN>.wcs`, `hud.wcs` | SHIPTYPE.V29, OBJECTS.VGA, COCKPIT.VGA 0 | sprite sets |

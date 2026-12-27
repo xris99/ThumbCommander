@@ -154,8 +154,8 @@ def assets_stale():
 
 
 def load_opts():
-    opts = {'cockpit': 1, 'invert': 0, 'sound': 1, 'rumble': 1,
-            'speed': 0, 'volume': 75}
+    opts = {'cockpit': 1, 'invert': 0, 'sound': 1, 'music': 1,
+            'rumble': 1, 'speed': 0, 'volume': 75}
     try:
         with open(OPT_FILE, 'r') as f:
             opts.update(json.load(f))
@@ -514,6 +514,7 @@ class Game:
         sys.modules.pop('flight', None)
         sys.modules.pop('ai', None)
         sys.modules.pop('options', None)
+        sys.modules.pop('wckeys', None)
         collect()
 
     # --- aboard the Tiger's Claw ----------------------------------------------------
@@ -539,7 +540,7 @@ class Game:
                                   b'Kill board', b'Service record',
                                   b'Options', b'Save and exit'], sel,
                           hint=b'TCS TIGER\'S CLAW',
-                          pic='recroom_128_96.COL.bin')
+                          pic='bunks_128_96.COL.bin')
             if sel < 0 or sel == 5:
                 st.save()
                 return True
@@ -574,11 +575,26 @@ class Game:
         import talk
         st = self.st
         pk = D.briefing_packet(st.campaign, st.series, st.mission)
+        pilot = -1
+        if which == 1:
+            # who stands by at the debriefing, if he is alive
+            # (nDebriefingPersonality, gameflow.c:344)
+            p = self.camp.series(out.flown_series)[0]
+            if 0 <= p < len(st.death) and st.death[p] == 0:
+                pilot = p
+
+        def salute():
+            # MUSIC_SALUTE at the next exit of the song (screens.c:688)
+            if self.audio is not None:
+                self.audio.queue_music(26)
+                self.audio_track = -1
+
         t = talk.Talk(self.ai, st, out, map_draw=map_draw,
-                      picture=picture)
+                      picture=picture, pilot=pilot, salute=salute)
         t.run(title, pk, which, mis.series_name)
         del t, pk, talk
         sys.modules.pop('talk', None)
+        sys.modules.pop('roomseq', None)
         collect()
 
     def rec_room(self, mis):
@@ -586,7 +602,8 @@ class Game:
         k = 0
         while True:
             k = ui.menu(b'REC ROOM', [b'The bartender', b'Left table',
-                                      b'Right table'], k)
+                                      b'Right table'], k,
+                        pic='recroom_128_96.COL.bin')
             if k < 0:
                 return
             self.talk(b'REC ROOM', mis, 2 + k, 'bar_128_61.COL.bin')
@@ -639,8 +656,8 @@ class Game:
         import campaign
         st = self.st
 
-        def flight_plan(y0, h):
-            ui.draw_map(mis, y0, h)
+        def flight_plan(y0, h, dest):
+            ui.draw_map(mis, y0, h, dest=dest)
 
         self.talk(b'BRIEFING', mis, 0, 'brief_128_61.COL.bin',
                   map_draw=flight_plan)
@@ -683,6 +700,14 @@ class Game:
         if result == W.R_ABORT:
             return
         if result == W.R_DEAD:
+            # Nobody asks for the flight's world any more. Its objects and
+            # the module take some 45 KB, and the module only goes when
+            # the last name for it goes, this frame's W. With both still
+            # here the funeral had no room for its talking heads (device
+            # log 2026-12-27, docs/12 12.1).
+            del world, W
+            sys.modules.pop('world', None)
+            mem('death')
             self._play_music(32, branch=0)
             import deathseq          # the death scene draws with
                                      # scramble's helpers: scramble
@@ -798,7 +823,10 @@ class Game:
         world.cleanup_objectives()
         out.ejected = result == W.R_EJECTED
         campaign.post_mission(st, self.camp, world, out)
-        del world
+        # the debriefing and a wingman's funeral need the room of both,
+        # see above
+        del world, W
+        sys.modules.pop('world', None)
         collect()
         debrief_music = 33 if out.full_score == 0 or \
             out.score * 10 > out.full_score * 7 else 34
@@ -839,8 +867,8 @@ class Game:
         ui.wait_key()
 
     def fly(self, mis):
-        # Flight is effects-only for now. Release the menu sequencer and
-        # the driver before claiming the flight's larger buffers.
+        # Release the menus' player before claiming the flight's larger
+        # buffers. The flight loads its own, for effects and music.
         self._stop_music()
         # Nothing a video or a cutscene held is still around by the
         # time a flight starts: talk, introfx, titleseq, ejectseq, the
@@ -900,8 +928,10 @@ class Game:
             w = fl.w
             pr, tr = fl.rates()
             print('WC rate pictures/s %d.%d turns/s %d.%d slow %d worst %dms'
-                  ' sound %d' % (pr // 10, pr % 10, tr // 10, tr % 10,
-                                 fl.slow, fl.worst, 1 if fl.sfx else 0))
+                  ' sound %d music %d' % (
+                      pr // 10, pr % 10, tr // 10, tr % 10, fl.slow,
+                      fl.worst, 1 if fl.sfx else 0,
+                      0 if fl.tune is None else 1))
         finally:
             # A frame error must not leave the PC mixer thread or the
             # effects module alive while the exception unwinds.
@@ -933,6 +963,7 @@ class Game:
         sys.modules.pop('flight', None)
         sys.modules.pop('ai', None)
         sys.modules.pop('sky', None)
+        sys.modules.pop('wckeys', None)
         collect()
         mem('landed')
         return w, result
@@ -995,6 +1026,7 @@ class Game:
                 audio.set_leaving()
 
         import funeralseq
+        mem('funeral')
         try:
             funeralseq.funeral(kind, self.ai, self.st,
                                music_finished=music_finished,

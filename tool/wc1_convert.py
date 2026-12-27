@@ -31,6 +31,7 @@ games/wingcommander/assets/:
   cksc<N>.wcs        cockpit scramble shapes for player ship N (PCSHIP.V0N)
   ckint/ckbg/ckslide<N>.wcs  cockpit interior, backdrop and eject slide
   pil<NN>.wcs        the pilot's death face and the ejection seat
+  br<N>.wcs          the briefing and debriefing rooms: pilots, colonel
   mus.wc             indexed original MUSIC.MID songs (one song loaded at a time)
   tim.wc             original WINGLDR.TIM AdLib timbre bank
   sfx.wc             original-style AdLib cockpit effect records
@@ -603,6 +604,7 @@ class Converter:
         jobs = [
             # (output, file, section, frame, source rows)
             ('recroom_128_96', 'RECROOM.VGA', 0, 0, 200),
+            ('bunks_128_96', 'RECROOM.VGA', 12, 0, 200),
             ('bar_128_61', 'RECROOM.VGA', 0, 0, 128),
             ('brief_128_61', 'BRIEFING.VGA', 0, 0, 128),
             ('debrief_128_61', 'BRIEFING.VGA', 6, 0, 128),
@@ -1288,6 +1290,32 @@ class Converter:
         else:
             self.log('  constellation: PLANETS.VGA not installed')
 
+    def convert_rooms(self):
+        """br0..br6.wcs: what the room shots of a briefing and a
+        debriefing are made of (docs/05 5.8), BRIEFING.VGA sections 0..6.
+        The close-ups in sections 0 and 6 are left out: bdrop.wc has them.
+        The original draws the pilots of the back row at 176/256 of their
+        size. The device does not scale them, so the bodies (br4) and
+        heads (br5) are there twice: full size, then the small ones."""
+        if not self.has('BRIEFING.VGA'):
+            return
+        pk = self.packet('BRIEFING.VGA')
+        close_ups = {0: (4, 5), 6: (0, 1)}
+        for sec in range(7):
+            if sec >= len(pk):
+                break
+            frames = [None if i in close_ups.get(sec, ()) else f for i, f in
+                      enumerate(shape.decode_all(pk.section(sec)))]
+            scaled = self.scaled_set(frames, 64)
+            if sec in (4, 5):
+                scaled += self.scaled_set(frames, 64 * 176 // 256)
+            name = 'br%d' % sec
+            size = gfx.write_sprite_set(self.path(name + '.wcs'), scaled, 64)
+            self.total += size
+            self.save_preview(name, scaled)
+            self.log('  br%d %-18s %2d frames res 64 %6d bytes'
+                     % (sec, BRIEFING_SECTIONS[sec], len(scaled), size))
+
     def convert_title(self):
         """The title and intro art, all from TITLE.VGA (docs/06 6.2).
 
@@ -1482,6 +1510,7 @@ class Converter:
         self.convert_ck_scenes()
         self.convert_pilotanm()
         self.convert_funeral()
+        self.convert_rooms()
         self.log('title:')
         self.convert_title()
         self.convert_sounds()

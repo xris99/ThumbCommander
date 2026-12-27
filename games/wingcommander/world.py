@@ -381,6 +381,7 @@ class World:
         self.medal_score = 0
         self.wingman_lost = False
         self.deaths = []
+        self.killer = self.killed = -1   # the last ship lost, for wctune
         self.landing_ok = False
         self.dest = 0                    # index into mission.objectives
         self.waited = -1                 # nav point 'Wait for' was said at
@@ -899,6 +900,9 @@ class World:
             return 1
         attacker = self.creator(attacker)
         if 0 <= attacker < NSHIP and ob.cls >= C_SHIP:
+            if self.killed < 0:
+                self.killer = attacker
+                self.killed = victim
             att = self.o[attacker]
             if att.side != ob.side:
                 self.score_for_kill(attacker, ob)
