@@ -43,6 +43,7 @@ OBJF = ('cls', 'typ', 'x', 'y', 'z', 'vx', 'vy', 'vz', 'owner', 'counter',
 
 # ObjectClass
 C_NULL = 0
+C_FUTURION = 1          # a ship that has yet to arrive from jump space
 C_EXPLOSION = 5
 C_DEBRIS = 6
 C_PROJECTILE = 8
@@ -76,6 +77,10 @@ MT_COME_HOME = 10
 
 T_SIT_STILL = 1
 T_RAM = 4
+# a ship on its way to a jump point (ai.py reach_warp)
+T_WAIT = 11             # stands at the jump point
+T_JUMP = 12             # accelerates
+T_GONE = 13             # jumping: shrinks, then it is away
 
 SIDE_CONFED = 0
 SIDE_KILRATHI = 1
@@ -98,18 +103,20 @@ OT_EXPLOSION0 = 48
 OT_EXPLOSION1 = 49
 OT_EXPLOSION2 = 50
 OT_LASER_SPARK = 51
+OT_JUMP_FLASH = 57
 
 # What animate_shape (spc.c) plays, one entry a turn, from objdata.c's
-# tables: the frame to show, or GROW - the explosion gets 6/64 bigger and
-# keeps its frame. A fighter's fireball (explosion1) so swells to three and
-# a half times its size within its 20 turns.
-GROW = 255
+# tables: below 64 the frame to show; 64 + n: n/64 bigger, 128 + n: n/64
+# smaller, with the same frame. A fighter's fireball (explosion1) so swells
+# to three and a half times its size within its 20 turns.
 EXPLOSION_ANIM = (
     b'\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09',         # explosion0
-    b'\x00\xff\x01\xff\x02\xff\xff\x03\xff\xff\x04\xff\xff\xff\x05'
-    b'\xff\xff\xff\xff\xff',                             # explosion1
-    b'\x00\xff\x01\xff\x02\xff\x03\xff\x04\xff\x05\x06\x07',  # 2
-    b'\x00\x01\x02\x03\x04\x05')                         # laser spark
+    b'\x00\x46\x01\x46\x02\x46\x46\x03\x46\x46\x04\x46\x46\x46\x05'
+    b'\x46\x46\x46\x46\x46',                             # explosion1
+    b'\x00\x46\x01\x46\x02\x46\x03\x46\x04\x46\x05\x06\x07',  # 2
+    b'\x00\x01\x02\x03\x04\x05',                         # laser spark
+    b'\x00\x42\x44\x44\x48\x48\x48\x50\x50\x50\x50\xa0\xa0\x90\x88\x84'
+    b'\x01\x84\x84\x84\x84')                             # jump flash
 
 # What is left of a ship (Create_explosion_debris, ship.c): seven pieces
 # of one of these four lists tumble on for 40 turns.
@@ -149,16 +156,18 @@ def rndle(n):
 def animate(ob):
     """One turn of an explosion (animate_shape, spc.c): the frame goes to
     ob.turns. False when it has burnt out."""
-    a = EXPLOSION_ANIM[ob.typ - OT_EXPLOSION0]
+    a = EXPLOSION_ANIM[min(4, ob.typ - OT_EXPLOSION0)]
     k = ob.counter
     if k >= len(a):
         return False
     ob.counter = k + 1
     k = a[k]
-    if k == GROW:
-        ob.scale += 6 * (ob.scale >> 6)
-    else:
+    if k < 64:
         ob.turns = k
+    elif k < 128:
+        ob.scale += (k - 64) * (ob.scale >> 6)
+    else:
+        ob.scale -= (k - 128) * (ob.scale >> 6)
     return True
 
 
@@ -374,6 +383,7 @@ class World:
         self.deaths = []
         self.landing_ok = False
         self.dest = 0                    # index into mission.objectives
+        self.waited = -1                 # nav point 'Wait for' was said at
         self.messages = []               # pending (text bytes, colour)
         self.sfx = []                    # pending (number, source, priority)
         self.flash = 0                   # player hit flash turns
@@ -408,7 +418,8 @@ class World:
             return -1
         o = self.o
         for i in range(NSHIP):
-            if o[i].cls >= C_SHIP and o[i].mship == mship:
+            if o[i].mship == mship and (o[i].cls >= C_SHIP or
+                                        o[i].cls == C_FUTURION):
                 return i
         return -1
 
@@ -559,11 +570,9 @@ class World:
         return nx + rec[6], ny + rec[7], nz + rec[8]
 
     def add_hazard_field(self, ms, nav):
-        """Register one field ship on the hazard list, at most once per
-        ship: the original registers every field ship when the mission
-        loads, radius = speed + 3000 (mission.c:937-943), and keeps no
-        more than seven fields (add_hazard_field caps the total,
-        winmain.c:470-484)."""
+        """Register one field ship of the nav point on the hazard list,
+        radius = speed + 3000 (init_ship, mission.c), seven at most
+        (winmain.c:470-484)."""
         if ms < 0 or ms in self.haz_ms:
             return
         rec = self.mis.ship(ms)
@@ -630,6 +639,7 @@ class World:
         ob.spx = nx; ob.spy = ny; ob.spz = nz
         if ob.mtype == MT_GOTO_WARP and 0 <= ob.mtarget < 16:
             ob.spx, ob.spy, ob.spz = mis.nav_pos(ob.mtarget)
+            ob.seq = -1                 # no leg of the route chosen yet
         elif ob.mtype in (MT_WARP_ARRIVE, MT_COME_HOME):
             if mis.home_ship >= 0:
                 ob.spx, ob.spy, ob.spz = self.sphere_point(mis.home_ship)
@@ -641,7 +651,65 @@ class World:
         if ob.mtype == MT_WINGMAN and ob.side == SIDE_CONFED and \
                 rec[19] == mis.player_ship:
             self.wingman = ob.i
+        if ob.mtype == MT_WARP_ARRIVE:
+            # check_futurion: not there yet; futurion() brings it in
+            ob.counter = ob.cls
+            ob.cls = C_FUTURION
+            ob.tot = 0
         return ob
+
+    def futurion(self, ob):
+        """futurion_intelligence (brains.c): the ship comes out of jump
+        space where the player can see it - after 20 seconds as soon as he
+        looks that way from 1000 to 4000 units, after 100 in any case
+        unless he sits on the spot."""
+        self.ship_vs_ship(self.o[0], ob)
+        ob.tot += 1
+        if self.RANGE > 1000 and (ob.tot > 1000 or (
+                ob.tot > 200 and self.RANGE < 4000 and self.FACE > 80)):
+            self.arrive(ob)
+
+    def arrive(self, ob):
+        """arrive_from_warp / unwarp (targ.c)"""
+        ob.cls = ob.counter
+        ob.counter = 0
+        ob.tot = 0
+        i = self.find_objective(0, self.nav)
+        if i >= 0:
+            self.mis.objectives[i][3] |= 1
+        self.jump_flash(ob)
+        ob.speed = ob.maxspd << 8
+        ob.vx = (ob.m[6] * (ob.speed >> 4)) >> 10
+        ob.vy = (ob.m[7] * (ob.speed >> 4)) >> 10
+        ob.vz = (ob.m[8] * (ob.speed >> 4)) >> 10
+        if ob.side == SIDE_CONFED:
+            # Comes home with the player's flight. One transport (series
+            # 13) is not in the data's list of the flight, and would stay
+            # behind although the order is to escort it.
+            ob.mtype = MT_COME_HOME
+            ob.nav = -1
+        else:
+            ob.mtype = MT_PATROL
+        self.say(self.T.names[ob.typ] + b' has arrived',
+                 0x07E0 if ob.side == SIDE_CONFED else 0xF800)
+
+    def jump_flash(self, ob):
+        e = self.new_object(OT_JUMP_FLASH, ob.i)
+        if e is not None:
+            e.x = ob.x; e.y = ob.y; e.z = ob.z
+            e.vx = ob.vx; e.vy = ob.vy; e.vz = ob.vz
+            animate(e)
+
+    def charge(self):
+        """The ship the player escorts to its jump point, or None."""
+        p = self.o[0]
+        if p.mtype != MT_ESCORT:
+            return None
+        s = self.find_ship(p.mtarget)
+        if s < 1 or not self.active(s) or \
+                self.o[s].mtype != MT_GOTO_WARP:
+            return None
+        return self.o[s]
 
     def set_formation_position(self, ob, rec):
         if rec[20] == -1:
@@ -690,17 +758,10 @@ class World:
         self.nav = entry
         self.init_ship(mis.player_ship, entry)
         for ms in mis.initial:
-            self.init_ship(ms, entry)
+            # prepare_mission: one that is in a nav point's list waits there
+            if ms >= 0 and mis.sphere_of(ms) < 0:
+                self.init_ship(ms, entry)
         self.set_up_action_sphere(entry)
-        # Every field ship is registered now, wherever its nav sits: the
-        # original registers them at mission load (mission.c:937-943).
-        # The fields live for the whole mission and start rocks by the
-        # player's proximity, not by the action sphere (check_hazards,
-        # winmain.c:487-507), so the empty fields of the old port - which
-        # only appeared if a sphere happened to activate - are gone.
-        for n in range(16):
-            for ms in mis.nav_ships(n):
-                self.add_hazard_field(ms, n)
         # first destination that can still be reached
         self.dest = 0
 
@@ -718,10 +779,11 @@ class World:
         for i in range(NSHIP, NOBJ):
             if o[i].cls in (C_ASTEROID, C_MINE):
                 self.remove(o[i])
-        # The registered fields are kept, not re-registered here: they
-        # are set up once at launch and activated by proximity, as the
-        # original's check_hazards does (winmain.c:487-507); only the
-        # rocks are cleared when a sphere changes.
+        # The fields belong to the nav point (mission.c:611-618): init_ship
+        # registers those of the new one. autopilot() goes through every
+        # point on its way, so none is missed.
+        self.hazards = []
+        self.haz_ms = []
         for ms in mis.nav_ships(nav):
             if ms != -1:
                 self.init_ship(ms, nav)
@@ -983,8 +1045,13 @@ class World:
             ob.ar[quad] = -damage
             return 0
         ob.ar[quad] = 0
-        if rndle(99) == 0 and attacker > 0:
-            return self.explode(attacker, victim)
+        if rndle(99) == 0:
+            # one blow in a hundred is the end at once, but only from a
+            # ship that rams: a bolt or missile is no C_SHIP (ship.c:623)
+            if attacker > 0 and attacker != self.wingman and \
+                    self.o[attacker].cls == C_SHIP:
+                return self.explode(attacker, victim)
+            return 0
         return self.internal_damage(attacker, victim, damage, quad)
 
     def pilot_hit(self, ob):
@@ -1320,6 +1387,9 @@ class World:
                 if not animate(ob):
                     self.remove(ob)
                 continue
+            if c == C_FUTURION:
+                self.futurion(ob)
+                continue
             if c == C_DEBRIS:
                 ob.counter -= 1
                 if ob.counter < 0:
@@ -1395,6 +1465,15 @@ class World:
                             self.onboard_explosion(ob)
                     if ob.counter == 0:
                         self.wreckage(ob)
+                        return
+                elif ob.tactic == T_GONE:
+                    ob.scale >>= 1
+                    if ob.counter == 0:
+                        self.mis.ship_state[ob.mship] = 2
+                        self.say(self.T.names[ob.typ] + b' has jumped out',
+                                 0x07E0 if ob.side == SIDE_CONFED
+                                 else 0xF800)
+                        self.remove(ob)
                         return
             if ob.typ == OT_TIGERS_CLAW and self.landing_ok:
                 p = self.o[0]
@@ -1741,6 +1820,68 @@ class World:
             return ob[1]
         return self.mis.ship_nav[ob[1]]
 
+    def hidden(self, i):
+        """hidden_objective (cockpt.c) for ships: never a destination - a
+        name with a leading dot, or a ship that has jumped, is home or
+        destroyed."""
+        ob = self.mis.objectives[i]
+        return ob[0] >= 2 and (ob[2][:1] == b'.' or
+                               self.mis.ship_state[ob[1]] != 0)
+
+    def reached(self, i):
+        self.mis.objectives[i][3] |= 1
+        if i == self.dest:
+            self.say(b'Objective reached')
+
+    def in_reach(self, i, rng):
+        """Is objective i done with for the route? (flag_reached)"""
+        ob = self.mis.objectives[i]
+        nav = self.objective_nav(i)
+        # A point may have been switched off since: the carrier's own,
+        # when Kilrathi attack it (series 11, mission 3). As the
+        # destination it still counts, or the route would end there.
+        near = rng < self.mis.nav_radius(nav) and (nav == self.nav or (
+            i == self.dest and self.mis.nav_type[nav] != 1))
+        if ob[0] == 0:
+            # with a transport to escort the point counts when that has
+            # got there (ai.py reach_warp), not when the player has
+            c = self.charge()
+            if c is not None and near:
+                if i == self.dest and self.waited != i:
+                    self.waited = i
+                    self.say(b'Wait for ' + self.T.names[c.typ])
+                return False
+            return near
+        rec = self.mis.ship(ob[1])
+        if rec[4] == MT_WARP_ARRIVE:
+            s = self.find_ship(ob[1])
+            return s >= 0 and self.o[s].cls != C_FUTURION and rng < 10000
+        if ob[0] == 2 and rec[4] == MT_GOTO_WARP:
+            # "defend the transport as it prepares for jump": when the
+            # route has led to its jump point, this ends with the jump
+            # (hidden()); before, it only has to be met
+            for k in range(i):
+                o = self.mis.objectives[k]
+                if o[0] == 0 and o[1] == rec[21]:
+                    return False
+        return near
+
+    def next_dest(self):
+        """set_next_destination: past everything reached or hidden. The
+        transport's jump point stays the destination until it has jumped,
+        unless the next order is about just that."""
+        objs = self.mis.objectives
+        c = self.charge()
+        while self.dest < len(objs) - 1:
+            i = self.dest
+            o = objs[i]
+            if not (o[3] & 1 or self.hidden(i)):
+                return
+            if c is not None and o[0] == 0 and o[1] == c.mtarget and \
+                    (objs[i + 1][0] != 2 or objs[i + 1][1] != c.mship):
+                return
+            self.dest += 1
+
     def track_objectives(self):
         """check_sighting / check_visit, the destination pointer and the
         landing clearance; run a couple of times per second."""
@@ -1752,17 +1893,14 @@ class World:
             x, y, z = self.objective_pos(i)
             rng = M.mag((x - p.x) >> 8, (y - p.y) >> 8, (z - p.z) >> 8)
             if rng < 16000:
-                ob[3] |= 4
-            if ob[0] != 1 and not ob[3] & 1:
-                nav = self.objective_nav(i)
-                if nav == self.nav and rng < mis.nav_radius(nav):
-                    ob[3] |= 1
-                    if i == self.dest:
-                        self.say(b'Objective reached')
+                s = self.find_ship(ob[1]) if ob[0] else -1
+                if s < 0 or self.o[s].cls != C_FUTURION:
+                    ob[3] |= 4
+            if ob[0] != 1 and not ob[3] & 1 and self.in_reach(i, rng):
+                self.reached(i)
         n = len(objs)
-        while self.dest < n - 1 and objs[self.dest][3] & 1 and \
-                not self.enemies_left():
-            self.dest += 1
+        if not self.enemies_left():
+            self.next_dest()
         home = self.find_ship(mis.home_ship)
         if home >= 0 and not self.landing_ok and self.tick > 400 and \
                 (self.dest >= n - 1 or objs[self.dest][0] == 1):
@@ -1834,9 +1972,16 @@ class World:
 
     def autopilot(self):
         """auto_pilot_sequence, without the fly-by film: put the flight a
-        short way out from the next destination, pointing at it."""
-        if self.dest >= len(self.mis.objectives):
+        short way out from the next destination, pointing at it - or where
+        something is in the way, see travel(). Returns 0 when there is
+        nowhere to go, 1 for the destination, 2 for enemies, 3 for a field
+        of asteroids or mines."""
+        objs = self.mis.objectives
+        if self.dest >= len(objs):
             return False
+        # nobody is near (autopilot_ok), so a point that was reached is
+        # done with, even if a big ship is left there
+        self.next_dest()
         x, y, z = self.objective_pos(self.dest)
         nav = self.objective_nav(self.dest)
         p = self.o[0]
@@ -1845,11 +1990,8 @@ class World:
         short = 9000 if self.mis.objectives[self.dest][0] != 1 else 5000
         if d < short + 500:
             return False
-        k = d - short
         ox = p.x; oy = p.y; oz = p.z
-        p.x += (dx * k // d) << 8
-        p.y += (dy * k // d) << 8
-        p.z += (dz * k // d) << 8
+        why = self.travel(dx, dy, dz, d, d - short, nav)
         # point_at
         yw, pt = M.spherical(dx, dy, dz)
         M.identity(p.m)
@@ -1862,14 +2004,36 @@ class World:
         p.vy = (p.m[7] * (p.speed >> 4)) >> 10
         p.vz = (p.m[8] * (p.speed >> 4)) >> 10
         o = self.o
+        k = 0
         for i in range(1, NSHIP):
             t = o[i]
-            if t.cls >= C_SHIP and t.nav == -1:
-                # team members keep their place relative to the leader
-                t.x += p.x - ox; t.y += p.y - oy; t.z += p.z - oz
+            if t.cls >= C_SHIP and t.nav == -1 and t.special != SM_DYING:
+                if t.mtype == MT_GOTO_WARP and M.mag(
+                        (t.x - t.spx) >> 8, (t.y - t.spy) >> 8,
+                        (t.z - t.spz) >> 8) < 20000:
+                    continue            # it is where it wants to jump
                 M.copy(p.m, t.m)
-                t.vx = p.vx; t.vy = p.vy; t.vz = p.vz
-                t.speed = p.speed
+                t.speed = min(p.speed, t.maxspd << 8)
+                if t.cls == C_SHIP and M.mag(
+                        (t.x - ox) >> 8, (t.y - oy) >> 8,
+                        (t.z - oz) >> 8) < 3000:
+                    # team members keep their place relative to the leader
+                    t.x += p.x - ox; t.y += p.y - oy; t.z += p.z - oz
+                else:
+                    # A transport comes out ahead, to the side and a little
+                    # lower, where the player sees it (the original shows it
+                    # in its fly-by film and then puts it 1800 behind).
+                    m = p.m
+                    s = 600 + (k >> 1) * 900
+                    if k & 1:
+                        s = -s
+                    k += 1
+                    t.x = p.x + ((m[6] * 1800 + m[0] * s + m[3] * 250) >> 6)
+                    t.y = p.y + ((m[7] * 1800 + m[1] * s + m[4] * 250) >> 6)
+                    t.z = p.z + ((m[8] * 1800 + m[2] * s + m[5] * 250) >> 6)
+                t.vx = (t.m[6] * (t.speed >> 4)) >> 10
+                t.vy = (t.m[7] * (t.speed >> 4)) >> 10
+                t.vz = (t.m[8] * (t.speed >> 4)) >> 10
                 t.gp = t.gy = t.gr = 0
                 t.rp = t.ry = t.rr = 0
                 t.target = -1
@@ -1877,18 +2041,48 @@ class World:
         for i in range(NSHIP, NOBJ):
             if o[i].cls != C_NULL:
                 self.remove(o[i])
-        if nav != self.nav:
+        if why == 1 and nav != self.nav and (
+                self.mis.nav_type[nav] == 1 or
+                self.mis.nav_type[self.nav] != 1 or
+                not self.inside(self.nav)):
             self.set_up_action_sphere(nav)
-        return True
+        return why
+
+    def travel(self, dx, dy, dz, d, way, nav):
+        """The journey of auto_pilot_sequence (auto.c): the player goes on
+        in steps, every nav point he passes sets up its action sphere, and
+        he stops where Kilrathi are near or a field begins. That is how
+        the ambushes between the nav points come about: they wait at
+        points that are on no list. In the sphere of the destination
+        itself he goes to the end. Returns as autopilot() does."""
+        p = self.o[0]
+        x = p.x; y = p.y; z = p.z
+        k = 0
+        while k < way:
+            k = min(k + 500, way)
+            p.x = x + ((dx * k // d) << 8)
+            p.y = y + ((dy * k // d) << 8)
+            p.z = z + ((dz * k // d) << 8)
+            self.check_sphere()
+            if self.nav != nav:
+                why = self.autopilot_ok()
+                if why:
+                    return why + 1
+        return 1
+
+    def inside(self, n):
+        x, y, z = self.mis.nav_pos(n)
+        p = self.o[0]
+        return M.mag((x - p.x) >> 8, (y - p.y) >> 8, (z - p.z) >> 8) < \
+            self.mis.nav_radius(n)
 
     def check_sphere(self):
-        """Entering another nav point's radius sets up its action sphere."""
-        mis = self.mis
-        p = self.o[0]
+        """Entering another nav point's radius sets up its action sphere
+        (FindNearestNavPoint). Where two overlap, the one he is in stays."""
+        typ = self.mis.nav_type
+        if self.nav >= 0 and typ[self.nav] == 1 and self.inside(self.nav):
+            return
         for n in range(16):
-            if mis.nav_type[n] == 1 and n != self.nav:
-                x, y, z = mis.nav_pos(n)
-                if M.mag((x - p.x) >> 8, (y - p.y) >> 8,
-                         (z - p.z) >> 8) < mis.nav_radius(n):
-                    self.set_up_action_sphere(n)
-                    return
+            if typ[n] == 1 and n != self.nav and self.inside(n):
+                self.set_up_action_sphere(n)
+                return

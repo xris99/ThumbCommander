@@ -112,6 +112,63 @@ def check_headings(M, T):
     return near / n
 
 
+def check_escort(W, fl):
+    """The second mission: is the transport there, in front of the player at
+    the start, and does it reach its jump point and jump? The enemies are
+    taken away, so this is about the escort alone. Returns an error text
+    or None."""
+    w = fl.w
+    s = w.find_ship(w.o[0].mtarget)
+    if s < 1 or w.o[s].cls != W.C_CAPITAL:
+        return 'the transport is not in the world'
+    fl.set_view(256)
+    fl.draw()
+    if not w.o[s].vis:
+        return 'the transport is not on the screen at the start'
+    for _ in range(3000):
+        for ob in w.o[1:W.NSHIP]:
+            if ob.cls >= W.C_SHIP and ob.side == W.SIDE_KILRATHI:
+                w.mis.ship_state[ob.mship] = 3
+                w.remove(ob)
+        if w.autopilot_ok() == 0 and w.dest < len(w.mis.objectives) - 1:
+            w.autopilot()
+        w.update()
+        if w.tick % 8 == 0:
+            w.check_sphere()
+        del w.messages[:]
+        del w.sfx[:]
+        if w.mis.ship_state[w.o[0].mtarget] == 2:
+            return None
+    return 'the transport has not jumped after 3000 turns'
+
+
+def check_ambush(W, fl, nav, want, sphere):
+    """The autopilot home from nav point `nav`: does it stop at what waits
+    on the way, 2 for enemies, 3 for a field, in the sphere `sphere`?"""
+    w = fl.w
+    p = w.o[0]
+    w.set_up_action_sphere(nav)
+    p.x, p.y, p.z = w.mis.nav_pos(nav)
+    for ob in w.o[1:W.NSHIP]:
+        if ob.cls >= W.C_SHIP and ob.side == W.SIDE_KILRATHI:
+            w.mis.ship_state[ob.mship] = 3
+            w.remove(ob)
+    for ob in w.mis.objectives:
+        if ob[0] != 1:
+            ob[3] |= 1
+    for i in range(W.NSHIP):            # the transport has jumped
+        if w.o[i].mtype == W.MT_GOTO_WARP:
+            w.mis.ship_state[w.o[i].mship] = 2
+            w.remove(w.o[i])
+    p.mtype = W.MT_PATROL
+    w.hazards = []                      # out of the field it may stand in
+    got = w.autopilot()
+    if got != want or w.nav != sphere:
+        return 'autopilot gave %d in sphere %d, not %d in %d' % (
+            got, w.nav, want, sphere)
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--campaign', type=int, default=-1)
@@ -242,6 +299,27 @@ def main():
         import traceback
         failed += 1
         traceback.print_exc()
+    st = campaign.State(A)
+    st.series = 1
+    st.mission = 1
+    err = check_escort(W, flight.Flight(T, A, fonts, pal, st,
+                                        D.Mission(0, 1, 1), {'cockpit': 1}))
+    print('escort of the second mission:', err or 'ok')
+    if err:
+        failed += 1
+    for se, mi, nav, want, sphere, what in (
+            (1, 1, 2, 3, 3, 'the asteroids of the second mission'),
+            (2, 2, 1, 2, 2, 'the ambush of McAuliffe 3'),
+            (8, 0, 1, 2, 2, 'the ambush of Port Hedland 1')):
+        st = campaign.State(A)
+        st.series = se
+        st.mission = mi
+        err = check_ambush(W, flight.Flight(
+            T, A, fonts, pal, st, D.Mission(0, se, mi), {'cockpit': 1}),
+            nav, want, sphere)
+        print('autopilot stops at %s: %s' % (what, err or 'ok'))
+        if err:
+            failed += 1
     names = sorted(T.names[t].decode('latin1') for t in types_seen)
     print('%d missions flown, %d failed; flight results %s' % (
         flown, failed, results))

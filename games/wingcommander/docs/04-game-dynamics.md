@@ -330,10 +330,43 @@ MENU opens the flight computer (autopilot, nav map, communications,
 weapon selection, cockpit on / off, eject).
 
 Autopilot (`autopilot_ok`, `autopilot`) is refused with enemies or
-hazards nearby; otherwise it puts the flight a short way out from the
-next objective, pointing at it, and `check_sphere` sets up the action
-sphere on arrival. The original plays an outside-view fly-by here
-(`auto_pilot_sequence`, `src/auto.c`).
+hazards nearby; otherwise it takes the flight to a short way out from the
+next objective, pointing at it. The original plays an outside-view fly-by
+here (`auto_pilot_sequence`, `src/auto.c`).
+
+**Ambushes.** The journey goes in steps of 500 units (`travel`), and every
+nav point on the way sets up its action sphere (`check_sphere`). The
+flight stops where Kilrathi are within 10000 units or a field of asteroids
+or mines begins, and says so: "Autopilot stopped: enemies ahead". Many
+nav points are on no list the player sees and exist only for this: 66 legs
+in about 40 of the 76 missions pass one. After the fight, or on the far
+side of the field, the autopilot goes on. A field belongs to its nav point:
+`set_up_action_sphere` drops the old fields and `init_ship` registers those
+of the new point (`mission.c:611-618`).
+
+Until December 2026 the autopilot went straight to the destination, so
+these points were never entered. `tool/wc1_check.py` now tests three of
+them.
+
+**Transports.** Some ships do more than fight; the mission data says so in
+the mission type (`ship_state`: 1 home, 2 jumped, 3 destroyed):
+
+- *Go to a jump point* (type 6, the Drayman of the second mission):
+  `ai.reach_warp` follows the nav points of the route, waits at its jump
+  point, goes once the player looks at it (at the latest after 18 seconds),
+  accelerates and jumps with a flash (`jump_flash`), shrinking away. A
+  player with orders to escort it gets a nav point only when the transport
+  is there ("Wait for Drayman"), and the autopilot takes it along.
+- *Arrive from jump space* (type 7): the ship is there but unseen
+  (`C_FUTURION`) until the player is near and looks that way, or after 100
+  seconds (`futurion`, `arrive`). A friendly one then flies home with him.
+- A ship of the player's flight that is also in the list of a nav point
+  waits there (`Mission.sphere_of`); it does not start at the carrier.
+
+Until December 2026 the port read the state of a ship from byte 36 of its
+record instead of 38. Six missions have another value there, and their
+transports counted as gone before the flight began. `tool/wc1_check.py`
+now flies the escort of the second mission.
 
 A flight ends with one of: landed (`R_LANDED` = 1), ejected (2), dead
 (4), aborted (5).
@@ -353,10 +386,10 @@ chapter 5 is about using them.
 
 | Port | Original | wc1-re |
 |------|----------|--------|
-| autopilot jumps | fly-by camera, formation shots | `src/auto.c` |
+| autopilot: no picture of the journey; stops with enemies within 10000 | fly-by camera, formation shots; stops with enemies within 16000 or any other ship within 4000 | `src/auto.c` |
 | landing: fly into the carrier with clearance | approach from the front, request, landing cutscene | `src/targ.c`, `cutscene.c landing` |
 | missiles track without waiting | lock-on time, lock tone, IR vs image lock | `src/cockpt.c decrement_lock_time` |
-| asteroid / mine fields: rocks spawned in front of the player, drifting +-3, recycled past 4300; the fields themselves are faithful - registered at launch for every field ship (radius = speed + 3000, at most seven), activated by proximity (radius + 4300), one spawn attempt per turn likelier the faster the player flies (215 vs speed + 30), cap 12 because the slots are shared with weapons | rocks aimed ahead by travel time, density from the field ship's pilot, Kilrathi nearby freezing the rocks, mines closing at 20 | `src/winmain.c`, `src/mission.c` |
+| asteroid / mine fields: rocks spawned in front of the player, drifting +-3, recycled past 4300; the fields themselves are faithful - registered with their nav point (radius = speed + 3000, at most seven), activated by proximity (radius + 4300), one spawn attempt per turn likelier the faster the player flies (215 vs speed + 30), cap 12 because the slots are shared with weapons | rocks aimed ahead by travel time, density from the field ship's pilot, Kilrathi nearby freezing the rocks, mines closing at 20 | `src/winmain.c`, `src/mission.c` |
 | capital ships: route + turrets | plus launch bays, flak patterns | `src/brains.c`, `src/logic.c` |
 | radio: 4 orders, stock replies | full menus, taunts, all 11 message kinds | chapter 7 |
 | Kilrathi aces: ordinary pilots with the ace tables | named, taunt, tracked across missions | `src/comm.c`, `src/mission.c` |

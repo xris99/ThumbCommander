@@ -63,7 +63,8 @@ ORANGE = 0xFD20
 # sprite set per effect type
 _BOLT_SET = {24: 'fx06.wcs', 25: 'fx08.wcs', 26: 'fx07.wcs',
              27: 'fx06.wcs'}
-_EXPL_SET = ('fx01.wcs', 'fx02.wcs', 'fx03.wcs', 'fx09.wcs')
+# explosion0..2, spark, jump flash
+_EXPL_SET = ('fx01.wcs', 'fx02.wcs', 'fx03.wcs', 'fx09.wcs', 'fx14.wcs')
 
 # The pilot's hand on the flight stick: PILOTANM.VGA section 3 in
 # pil03.wcs, composited over the cockpit art the way the original draws
@@ -503,7 +504,7 @@ class Flight:
         elif c == W.C_PROJECTILE:
             name = _BOLT_SET.get(typ, 'fx06.wcs')
         elif c == W.C_EXPLOSION:
-            name = _EXPL_SET[min(3, typ - W.OT_EXPLOSION0)]
+            name = _EXPL_SET[min(4, typ - W.OT_EXPLOSION0)]
             frame = ob.turns
         elif c == W.C_DEBRIS:
             name, frame, flip = W.debris_shape(ob)
@@ -910,12 +911,22 @@ class Flight:
             w.say(b'Autopilot: enemies near', RED)
         elif why == 2:
             w.say(b'Autopilot: hazard near', RED)
-        elif not w.autopilot():
-            w.say(b'Autopilot: destination reached', YELLOW)
         else:
-            self.cache_flush_view()
-            ob = w.mis.objectives[w.dest]
-            w.say(ob[2], GREEN)
+            why = w.autopilot()
+            if why:
+                self.cache_flush_view()
+            if why == 0:
+                w.say(b'Autopilot: destination reached', YELLOW)
+            elif why == 1:
+                w.say(w.mis.objectives[w.dest][2], GREEN)
+            elif why == 2:
+                w.say(b'Autopilot stopped: enemies ahead', RED)
+            else:
+                h = w.in_hazard()
+                w.say(b'Autopilot stopped: ' +
+                      (b'mines' if h is not None and
+                       h[4] == W.OT_MINE_FIELD else b'asteroids') +
+                      b' ahead', RED)
 
     def cache_flush_view(self):
         for i in range(W.NOBJ):

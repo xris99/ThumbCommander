@@ -627,16 +627,75 @@ class Brain:
             self.afterburner(ob, 10)
 
     def reach_warp(self, ob):
-        """reach_warp: fly to the jump point and jump out."""
+        """reach_warp (brains.c): along the route to the jump point, wait
+        there until the player looks, accelerate and jump."""
         w = self.w
-        self.cruise(ob)
-        if self.goto(ob, ob.spx, ob.spy, ob.spz, 1500):
-            if ob.mship >= 0:
-                w.mis.ship_state[ob.mship] = 2
-            if ob.side == SIDE_CONFED:
-                w.say(w.T.names[ob.typ] + b' has jumped out', 0x07E0)
-            e = w.spawn_explosion(ob, 49, 0x200)
-            w.remove(ob)
+        if ob.tactic == T_WAIT:
+            self.prepare_for_jump(ob)
+        elif ob.tactic == T_JUMP:       # accelerate_and_jump
+            self.full(ob)
+            ob.tot += 1
+            if ob.tot > 4:              # warp (targ.c)
+                w.jump_flash(ob)
+                ob.tactic = T_GONE
+                ob.counter = 6
+        elif ob.tactic != T_GONE:       # cruise_to_destination
+            if ob.seq < 0:
+                ob.seq = self.next_point(ob, w.dest - 1)
+            e = self.scan_for_enemy(ob, 15000)
+            if e == -1:
+                self.cruise(ob)
+            else:
+                self.full(ob)
+            objs = w.mis.objectives
+            i = ob.seq
+            last = i >= len(objs)
+            if last:
+                x = ob.spx; y = ob.spy; z = ob.spz
+            else:
+                x, y, z = w.mis.nav_pos(objs[i][1])
+                last = x == ob.spx and y == ob.spy and z == ob.spz
+            # 1500 units in the original, whose autopilot ends near the
+            # point; this one ends 9000 out, so 6000 do on the way
+            if self.goto(ob, x, y, z, 1500 if last else 6000):
+                if i < len(objs):
+                    w.reached(i)
+                if last:
+                    ob.tactic = T_WAIT
+                    ob.tot = 0
+                    self.steady(ob)
+                else:
+                    ob.seq = self.next_point(ob, i)
+
+    def next_point(self, ob, i):
+        """get_follow_point: the next nav point of the route after
+        objective i; past the end for a Kilrathi, who flies straight."""
+        objs = self.w.mis.objectives
+        n = len(objs)
+        if ob.side != SIDE_CONFED:
+            return n
+        i += 1
+        while i < n and objs[i][0] != 0:
+            i += 1
+        return i
+
+    def prepare_for_jump(self, ob):
+        w = self.w
+        if ob.speed > 0:
+            self.stop(ob)
+            return
+        ob.tot += 1
+        slow = ob.side == SIDE_KILRATHI
+        if ob.tot <= (250 if slow else 25):
+            return
+        w.ship_vs_ship(ob, w.o[0])
+        if w.FACE > 90 and self.no_goal(ob):
+            ob.gy = signed_random(30)   # not into the player
+        elif ob.tot > (270 if slow else 45) or \
+                (w.TFACE > 80 and w.RANGE < 6000):
+            ob.tactic = T_JUMP
+            ob.tot = 0
+            self.afterburner(ob, 10)
 
     def coming_home(self, ob):
         w = self.w
@@ -661,7 +720,7 @@ class Brain:
         ob.turns += 1
         if ob.mtype == MT_GOTO_WARP:
             self.reach_warp(ob)
-            if ob.cls == C_NULL:
+            if ob.tactic == T_GONE:
                 return
         elif ob.mtype in (MT_WARP_ARRIVE, MT_COME_HOME):
             self.coming_home(ob)

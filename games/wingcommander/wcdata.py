@@ -456,8 +456,26 @@ class Mission:
         self.ship_nav = bytearray(32)
         for i in range(32):
             o = i * SHIP_SIZE
-            self.ship_state[i] = self._ships[o + 36] & 0xFF
-            self.ship_nav[i] = self._ships[o + 8] & 0xFF
+            # byte 38 (MissionShipDisk, cmpgn.c); the word before it is
+            # something else and is not 0 for the transports to escort
+            self.ship_state[i] = self._ships[o + 38] & 0xFF
+            n = self.sphere_of(i)
+            self.ship_nav[i] = n if n >= 0 else self._ships[o + 8] & 0xFF
+
+    def sphere_of(self, ms):
+        """find_ships_sphere (logic.c): the nav point whose list holds this
+        ship, an active one first. -1: none, the ship starts with the
+        player."""
+        first = -1
+        for n in range(16):
+            if ms in self.nav_ships(n):
+                if self.nav_type[n] == 1:
+                    return n
+                if first < 0:
+                    first = n
+        while first > 0 and 1 < self.nav_type[first] < 128:
+            first -= 1                  # a wave belongs to the point before
+        return first
 
     # nav points ----------------------------------------------------------
     def nav_name(self, i):
