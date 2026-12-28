@@ -18,6 +18,8 @@ real ThumbyColor.
 | Briefing room and flight deck with everybody in them; lines go on by themselves | 5.9 | `wc1_check.py` runs all 3,963 lines without a key; device |
 | "Meanwhile..." scenes | 6.1 | `wc1_scene.py`: 18 of 18 variants like a reference interpreter |
 | Hangar, deck, launch, fly-off, landing, death, ejection, stranded, funeral | 6.2 | `wc1_selfplay.py`; device |
+| A wingman's funeral speaks of him only, with the words of the campaign flown; the bar offers the pilots who sit there and are alive, by name; the debriefing is the one of the mission flown | 4.2, 5.8 | `wc1_check.py`: a funeral and a debriefing for each of the 76 missions, the bar before each with everybody alive and with one dead |
+| Who survives a killing blow: wingmen and aces half of them, the player none | 4.5 | `wc1_check.py` |
 | Origin FX intro and title | 6.2 | the same |
 | Music: menus, scenes and flight, by the original's rules | 8.6, 8.7, 10.0 | against wc1-re's player on six songs (10.0); `wc1_check.py` for the rules; device |
 | Sound effects of the flight | 9.4 | device |
@@ -29,7 +31,6 @@ Sorted by what a player notices most, in the order proposed for the work.
 
 | # | Package | Chapter | Size |
 |---|---------|---------|------|
-| L | Known errors: funeral, bar | below | small |
 | A | Radio | 7 | large |
 | B | Missile lock | 4.10, 9.4 | small |
 | C | Medal ceremony and colonel's office | 6.2 | medium |
@@ -41,26 +42,6 @@ Sorted by what a player notices most, in the order proposed for the work.
 | I | Secret Missions 2 specials | 4.10 | medium |
 | J | More faithful flight | 4.10 | several small ones |
 | K | Saved games, training simulator | 4.10 | medium |
-
-**L. Known errors.** Parts that are built and do something wrong. None
-needs new art.
-
-1. *Funeral of a wingman*: all eight pilots are buried instead of the one
-   who died. The colonel reads every eulogy, 33 lines instead of 5 or 6,
-   and then the player says goodbye to all eight. Each part of the text is
-   guarded by branch test 30, "died in this mission". It compares the
-   mission of the death with `Talk.cur`, and `_Funeral._talk` makes its
-   `Talk` without the flown mission, so `cur` is the next one, to which
-   `post_mission` has moved on. No test is true and every part is read. The
-   original sets series and mission back to the flown ones until the
-   funeral is over (`gameflow.c:434-437`, `:494-495`). To do: hand the
-   flown mission to the funeral, and test in `tool/wc1_check.py` that each
-   of the eight gets his own lines only.
-2. *Bar, dead pilots*: a pilot who has died still talks at his table (129
-   of the 132 table conversations are the same whether he lives or not).
-   The original leaves his seat empty. Who sits where is in 2.7.
-3. *Bar, empty tables*: the menu always offers both tables. In eight
-   missions nobody sits there, and choosing one shows nothing.
 
 **A. Radio.** Today: four orders, the landing request, and four made-up
 lines for the wingman. The original's 154 lines are on the device
@@ -85,7 +66,9 @@ Art: BRIEFING.VGA 7, 8 and 10, not converted.
 **D. Endings.** Three text pages with the right music. Wanted:
 `ShowCampaignVictorySequence`, `ShowTigerClawEscapeScene` and
 `ShowTheEndScreen`. Art: TITLE.VGA 2, 5 and OBJECTS.VGA 14; the sections
-3 and 17 and the big font are converted already, for the intro.
+3 and 17 and the big font are converted already, for the intro. The
+original goes from the last debriefing straight to the ending, without a
+wingman's funeral (`gameflow.c`); the port still holds it.
 
 **E. Damage that counts.** Of the player's systems the ion drive, power
 plant (only up to its explosion), shield generator, guns, fuel, core and
@@ -101,8 +84,8 @@ systems.
 
 **F. Bar and barracks.** Their pictures stand behind the menus. Wanted:
 `RecRoom` with the barman and the two pilots who sit there (who, is known:
-2.7), and `BarracksScreen` with its animation. The bar menu should name
-the pilots. Two errors of that menu are in package L.
+2.7), and `BarracksScreen` with its animation. The bar menu names those
+who sit there already (`Game.bar_menu`).
 
 **G. Planets in the sky.** The original hangs up to four planets, suns or
 nebulae into the sky of every star system (`init_constellation`, 2.7). The

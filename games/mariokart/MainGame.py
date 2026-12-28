@@ -46,7 +46,7 @@ if not IS_THUMBY_COLOR:
     intro.start()
 else:
     from engine import freq
-    freq(300_000_000)
+    freq(250_000_000)
     play_cutscene_animation("assets/intro_128_80.COL.bin", 21,
                             create_cancel_callback())
 

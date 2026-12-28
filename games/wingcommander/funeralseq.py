@@ -64,11 +64,13 @@ def _rand(n):
 
 
 class _Funeral:
-    def __init__(self, ai, st, player, music_finished=None,
+    def __init__(self, ai, st, player, out=None, music_finished=None,
                  leave_music=None):
         self.ai = ai
         self.st = st
         self.player = player
+        self.out = out                 # campaign.Outcome of the mission
+                                       # the wingman died in
         self.music_finished = music_finished
         self.leave_music = leave_music
         self.blue = ui.pal565(0x25)
@@ -78,10 +80,11 @@ class _Funeral:
         self.con = S._set('con.wcs')
         if self.fun is None or self.con is None:
             return
-        # cutscene.c:1111: the funeral packet is BRIEFING.000 section 0
-        # whatever campaign was flown; on the device brf0.wc keeps all
-        # its sections. 14 ints head it (:1116-1132).
-        self.packet = D.briefing_packet(0, 0, 0)
+        # cutscene.c:1111: the funeral packet is section 0 of the
+        # campaign's own BRIEFING.00x - the words differ, and Secret
+        # Missions 2 has those for Jazz and Doomsday. 14 ints head it
+        # (:1116-1132).
+        self.packet = D.briefing_packet(st.campaign, 0, 0)
         if len(self.packet) < 56:
             return
         if player:
@@ -257,7 +260,11 @@ class _Funeral:
 
     # --- the conversation (SceneDirector type 3, screens.c:1235) --------------
     def _talk(self, which):
-        t = talk.Talk(self.ai, self.st)
+        # Each pilot's part is guarded by branch test 30, "died in this
+        # mission". The campaign has moved on to the next one, so the talk
+        # must know which was flown, or everybody's part is read (the
+        # original sets the mission back for the funeral, gameflow.c:434).
+        t = talk.Talk(self.ai, self.st, self.out)
         t.funeral = self
         # the funeral packets have a 14-int header, and scene type 3:
         # no backdrop (cmpgn.c:440-442 clears the picture to the
@@ -389,12 +396,13 @@ class _Funeral:
                 display.update()
 
 
-def funeral(kind, ai, st, music_finished=None, leave_music=None):
+def funeral(kind, ai, st, out=None, music_finished=None, leave_music=None):
     """funeral_sequence: kind 1 when the player died (gameflow.c:407),
-    kind 0 when a wingman did not return (:469). Without the sprite
+    kind 0 when a wingman did not return (:469), with the Outcome of that
+    mission in `out`. Without the sprite
     sets the scene is skipped, as in every other hard scene.  The two
     optional callbacks keep the phase-owned player out of this module."""
-    seq = _Funeral(ai, st, kind == 1, music_finished, leave_music)
+    seq = _Funeral(ai, st, kind == 1, out, music_finished, leave_music)
     if not seq.ok:
         return False
     esc = seq.run()

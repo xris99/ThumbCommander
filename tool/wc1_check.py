@@ -340,6 +340,234 @@ def check_talks(D, T, A, ui, campaign, campaigns):
     return seen[0], seen[1] / 1000, None
 
 
+def check_blows(D, W, fl):
+    """Who survives a killing blow (explode, src/ship.c): the player and
+    pilots without a name never, wingmen and aces about half of them."""
+    w = fl.w
+    tries = 400
+
+    def dies(slot, rating):
+        ob = w.o[slot]
+        keep = ob.cls, ob.special, ob.counter, w.wingman
+        n = 0
+        for i in range(tries):
+            ob.rating = rating
+            if w.explode(-1, slot):
+                n += 1
+            ob.cls, ob.special, ob.counter, w.wingman = keep
+            w.result = 0
+        return n
+    if w.o[0].rating != W.RATING_PLAYER:
+        return 'the player has the rating %d' % w.o[0].rating
+    if dies(0, W.RATING_PLAYER) != tries:
+        return 'the player survives killing blows'
+    if dies(w.wingman, -1) != tries:
+        return 'a pilot without a name survives killing blows'
+    for rating in list(range(8)) + list(range(9, 13)):
+        n = dies(w.wingman, rating)
+        if not tries * 35 // 100 < n < tries * 65 // 100:
+            return 'pilot %d dies from %d of %d killing blows' % (
+                rating, n, tries)
+    return None
+
+
+def main_game():
+    """MainGame.py without its last line, which starts the game."""
+    import types
+    path = os.path.join(GAME_DIR, 'MainGame.py')
+    with open(path) as f:
+        source = f.read().rstrip()
+    if not source.endswith('\nmain()'):
+        raise SystemExit('MainGame.py does not end with main()')
+    m = types.ModuleType('MainGame')
+    exec(compile(source[:-len('main()')], path, 'exec'), m.__dict__)
+    return m
+
+
+def check_burials(D, T, A, fonts, pal, campaign, flight, campaigns):
+    """In every mission the wingman is shot down, the mission counts and
+    his funeral is held: the colonel and the player must speak of this
+    pilot and of nobody else. The debriefing before it must be the one of
+    the mission just flown. Returns (funerals, error)."""
+    import funeralseq
+    import types
+    MainGame = main_game()
+    names = [p[1].lower() for p in A.pilots[:8]]
+    said = []
+    packets = []
+
+    class Read:
+        """Stands in for talk.Talk in the debriefing."""
+        def __init__(self, *args, **kw):
+            pass
+
+        def run(self, title, packet, which, *rest):
+            packets.append((packet, which))
+
+    def line_only(self, title, speaker, line, *rest):
+        said.append(bytes(line))
+        return True
+    real = funeralseq.talk.Talk.say, funeralseq._Funeral.shot17
+    funeralseq.talk.Talk.say = line_only
+    funeralseq._Funeral.shot17 = lambda self, line, *rest: said.append(
+        bytes(line))
+    held = 0
+    buried = set()
+    mods = dict(sys.modules)
+    try:
+        for c in campaigns:
+            camp = D.Campaign(c)
+            who = list(names)
+            if c == 2:                  # Secret Missions 2: two new ones
+                who[2] = b'jazz'
+                who[5] = b'doomsday'
+            for series in range(1, 16):
+                for mission in range(4):
+                    mis = D.Mission(c, series, mission)
+                    if not mis.valid:
+                        continue
+                    tag = 'campaign %d series %d mission %d' % (
+                        c, series, mission)
+                    st = campaign.State(A)
+                    st.campaign = c
+                    st.series = series
+                    st.mission = mission
+                    w = flight.Flight(T, A, fonts, pal, st, mis,
+                                      {'cockpit': 0}).w
+                    pilot = w.o[w.wingman].rating
+                    # somebody else has died long ago: not his funeral
+                    st.death[(pilot + 3) % 8] = 1
+                    slot = w.wingman
+                    for i in range(200):
+                        if w.wingman_lost:
+                            break
+                        w.explode(slot, slot)
+                    if not w.wingman_lost:
+                        return held, tag + ': the wingman does not die'
+                    out = campaign.post_mission(st, camp, w,
+                                                campaign.Outcome())
+                    if not st.death[pilot]:
+                        return held, '%s: the death of %s is not noted' % (
+                            tag, who[pilot].decode())
+                    # the debriefing, through the game's own code
+                    g = MainGame.Game.__new__(MainGame.Game)
+                    g.st = st
+                    g.ai = A
+                    g.camp = camp
+                    g.audio = None
+                    g._play_music = lambda *args, **kw: None
+                    fake = types.ModuleType('talk')
+                    fake.Talk = Read
+                    sys.modules['talk'] = fake
+                    del packets[:]
+                    g.talk(b'DEBRIEFING', mis, 1, '', out, music=33)
+                    if packets != [(D.briefing_packet(c, series, mission),
+                                    1)]:
+                        return held, tag + ': debriefing of another mission'
+                    sys.modules.update(mods)
+                    f = funeralseq._Funeral(A, st, False, out)
+                    lines = []
+                    for which in (f.which, f.follow):
+                        del said[:]
+                        f._talk(which)
+                        lines.append(list(said))
+                    held += 1
+                    buried.add(who[pilot])
+                    eulogy, bye = lines
+                    # whole words: a eulogy may call somebody "spirited"
+                    words = b' '.join(eulogy + bye).lower()
+                    for ch in b'.,!?;:\'"':
+                        words = words.replace(bytes((ch,)), b' ')
+                    others = [n for n in who if n != who[pilot] and
+                              n in words.split()]
+                    if len(bye) != 1 or who[pilot] not in bye[0].lower():
+                        return held, '%s: %s, but the goodbye is %r' % (
+                            tag, who[pilot].decode(), bye)
+                    if not 5 <= len(eulogy) <= 7 or others:
+                        return held, '%s: %s, but the colonel reads %r' % (
+                            tag, who[pilot].decode(), eulogy)
+        if len(campaigns) == 3 and len(buried) != 10:
+            return held, 'only %r were buried' % sorted(buried)
+    finally:
+        funeralseq.talk.Talk.say, funeralseq._Funeral.shot17 = real
+        sys.modules.update(mods)
+    return held, None
+
+
+def check_bar(D, A, campaign, campaigns):
+    """The menu of the rec room: who is offered must sit there, be alive,
+    and be the one who then talks. Returns (tables, error)."""
+    from struct import unpack_from
+    MainGame = main_game()
+    tables = 0
+    empty = 0
+    for c in campaigns:
+        camp = D.Campaign(c)
+        for series in range(1, 16):
+            for mission in range(4):
+                mis = D.Mission(c, series, mission)
+                if not mis.valid:
+                    continue
+                tag = 'campaign %d series %d mission %d' % (
+                    c, series, mission)
+                packet = D.briefing_packet(c, series, mission)
+                head = unpack_from('<10I', packet, 0)
+
+                def faces(which):
+                    o = head[which * 2]
+                    got = set()
+                    while o:
+                        shot = unpack_from('<b', packet, o)[0]
+                        if shot == -2:
+                            break
+                        # shot 20 + n shows face n: 1 to 8 are the pilots
+                        # 0 to 7, 11 and 12 Doomsday and Jazz
+                        n = (shot & 63) - 20
+                        if 1 <= n <= 8:
+                            got.add(n - 1)
+                        elif n in (11, 12):
+                            got.add(n)
+                        o += 13
+                    return got
+                seats = camp.bar(series, mission)
+                if seats == (-1, -1):
+                    empty += 1
+                for dead in (None, 0, 1):
+                    g = MainGame.Game.__new__(MainGame.Game)
+                    st = g.st = campaign.State(A)
+                    st.campaign = c
+                    st.series = series
+                    st.mission = mission
+                    g.ai = A
+                    g.camp = camp
+                    want = [2]
+                    for i in (0, 1):
+                        if seats[i] < 0:
+                            continue
+                        if i == dead:
+                            st.death[{11: 5, 12: 2}.get(
+                                seats[i], seats[i])] = 4
+                        else:
+                            want.append(4 - i)
+                    items, conv = g.bar_menu(mis)
+                    if conv != want or len(items) != len(want):
+                        return tables, '%s: seats %r, dead %r, offered %r' \
+                            % (tag, seats, dead, items)
+                    for item, w in zip(items[1:], conv[1:]):
+                        tables += 1
+                        p = seats[4 - w]
+                        if p not in faces(w):
+                            return tables, '%s: %r, but %r talk there' % (
+                                tag, item, faces(w))
+                        name = A.pilots[p][1] if p < 9 else \
+                            {11: b'DOOMSDAY', 12: b'JAZZ'}[p]
+                        if name not in item:
+                            return tables, '%s: pilot %d is called %r' % (
+                                tag, p, item)
+    return tables, None if empty == 8 or len(campaigns) < 3 else \
+        '%d missions with an empty bar instead of 8' % empty
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--campaign', type=int, default=-1)
@@ -483,6 +711,23 @@ def main():
         D.exists('mod%d.wc' % c)])
     print('conversations: %d lines run by themselves, the longest %.0f s: %s'
           % (lines, longest, err or 'ok'))
+    if err:
+        failed += 1
+    there = [c for c in range(3) if args.campaign in (-1, c) and
+             D.exists('mod%d.wc' % c)]
+    held, err = check_burials(D, T, A, fonts, pal, campaign, flight, there)
+    print('wingmen buried, each with his own words: %d: %s' % (
+        held, err or 'ok'))
+    if err:
+        failed += 1
+    tables, err = check_bar(D, A, campaign, there)
+    print('pilots offered in the bar: %d: %s' % (tables, err or 'ok'))
+    if err:
+        failed += 1
+    err = check_blows(D, W, flight.Flight(
+        T, A, fonts, pal, campaign.State(A), D.Mission(0, 1, 0),
+        {'cockpit': 0}))
+    print('who survives a killing blow:', err or 'ok')
     if err:
         failed += 1
     st = campaign.State(A)

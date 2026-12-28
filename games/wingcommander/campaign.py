@@ -47,6 +47,14 @@ class State:
             for p in ai.pilots[:8]:
                 self.pilots.append([p[3], p[4]])
 
+    def alive(self, p):
+        """Whether pilot `p` is still alive. 11 and 12, Doomsday and Jazz,
+        fly in the places of 5 and 2 in Secret Missions 2, and their
+        deaths are noted there."""
+        if p > 10:
+            p = 5 if p == 11 else 2
+        return self.death[p] == 0
+
     def to_dict(self):
         return {k: getattr(self, k) for k in (
             'campaign', 'callsign', 'name', 'rank', 'missions', 'kills',

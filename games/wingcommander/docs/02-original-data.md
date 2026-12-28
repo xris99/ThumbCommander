@@ -211,7 +211,8 @@ series 2-3 use scene 0, 4-6 scene 1, 7-8 scene 2, 9-11 scene 3; 0x40
 (series 12) is the victory ending, 0x41 (series 13) the retreat
 ending; series 1 has 0xFF, none [data].
 
-The port does not read the other two sections yet:
+The other two sections; the port reads section 2 (`Campaign.bar`) and not
+yet section 0:
 
 - **Section 0** (416 bytes = 13 series x 4 x 8), the sky of each star
   system: four records of `i16 picture, yaw, pitch, roll`, in degrees;

@@ -5,7 +5,8 @@ Headless end-to-end run of games/wingcommander on the PC emulation.
 Plays a whole sortie the way a player would - through the buttons, not
 by calling into the game: title -> new campaign -> briefing -> launch ->
 autopilot from nav point to nav point, dogfighting whatever is there ->
-landing -> debriefing -> mission report -> save -> exit. The run fails
+landing -> debriefing -> mission report -> save -> exit. Shot down, he
+tries again, with a ship that is repaired every turn. The run fails
 (exit code 1) if the game raises, if the flight does not end within the
 frame budget, or if the saved game does not show the mission as flown.
 
@@ -318,6 +319,19 @@ def main():
         state['flight_frames'] += 1
         if w.result != 0:
             return
+        # The pilot may be shot down once, which shows the way through
+        # death and funeral. After that his ship is repaired every turn:
+        # the run tests the game's way through a mission, not how well
+        # this simple pilot fights.
+        if state['flight_frames'] == 1:
+            state['armour'] = list(p.ar)
+        if state['log']:
+            for i in range(4):
+                p.ar[i] = state['armour'][i]
+            p.sh[0] = p.shmax[0]
+            p.sh[1] = p.shmax[1]
+            p.dmg = p.plant = 0
+            p.pilot_hp = 4
         # once per run: open the flight computer and the nav map
         f = state['flight_frames']
         if not state.get('paused') and 60 <= f < 100:

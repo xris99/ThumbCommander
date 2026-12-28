@@ -805,8 +805,32 @@ def make_color_intro(sprites, out_dir, width=128, height=80, fps=21):
 
 # --- icon.bmp (ThumbyColor game browser) -----------------------------------------
 
+def write_icon_bmp(img, path):
+    w, h = img.size
+    stride = (w * 2 + 3) & ~3
+    image_size = stride * h
+    offset = 138
+    header = struct.pack('<2sIHHI', b'BM', offset + image_size, 0, 0, offset)
+    header += struct.pack('<IiiHHIIiiII', 124, w, h, 1, 16, 3,
+                          image_size, 3780, 3780, 0, 0)
+    header += struct.pack('<5I', 0xF800, 0x07E0, 0x001F, 0, 0x73524742)
+    header += struct.pack('<9I', *([0] * 9))
+    header += struct.pack('<3I', 0, 0, 0)
+    header += struct.pack('<4I', 2, 0, 0, 0)
+    pixels = bytearray()
+    px = img.load()
+    for y in range(h - 1, -1, -1):
+        row = bytearray()
+        for x in range(w):
+            row += struct.pack('<H', rgb565(px[x, y]))
+        row += b'\0' * (stride - len(row))
+        pixels += row
+    with open(path, 'wb') as fh:
+        fh.write(header + pixels)
+
+
 def make_icon(sprites, path):
-    """96x58 24-bit BMP: a big center kart on a checker road strip,
+    """96x58 16-bit BMP: a big center kart on a checker road strip,
     a star above it."""
     w, h = 96, 58
     img = Image.new('RGB', (w, h), (40, 44, 60))
@@ -837,7 +861,7 @@ def make_icon(sprites, path):
     k1 = scale_fit(sprites['kart0'], 34, 28)
     img = paste_rgba(img, k1, ((w - 34) // 2, h - 32))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    img.save(path, 'BMP')
+    write_icon_bmp(img, path)
     print(f'  icon.bmp: {w}x{h}')
 
 

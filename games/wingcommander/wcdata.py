@@ -422,6 +422,7 @@ class Mission:
     """One MODULE mission record (LoadMissionData)."""
 
     def __init__(self, campaign, series, mission):
+        self.place = (campaign, series, mission)
         f = asset('mod%d.wc' % campaign)
         head = f.read(8)
         count, stride = unpack_from('<HH', head, 4)
@@ -506,7 +507,8 @@ class Mission:
 
 
 class Campaign:
-    """CAMP.00x section 1: the series tree (UpdateSeries)."""
+    """CAMP.00x: section 1, the series tree (UpdateSeries), and section
+    2, who sits in the bar (RecRoom)."""
 
     def __init__(self, campaign):
         d = load('camp%d.wc' % campaign)
@@ -514,6 +516,8 @@ class Campaign:
         sizes = unpack_from('<%dH' % n, d, 5)
         pos = 5 + n * 2 + sizes[0]
         self.info = bytes(d[pos:pos + sizes[1]])
+        pos += sizes[1]
+        self.seats = bytes(d[pos:pos + sizes[2]])
 
     def series(self, s):
         """(debrief pilot, missions, required score, sequence, win series,
@@ -527,6 +531,11 @@ class Campaign:
         """(medal, medal score) + 16 objective scores"""
         b = (s - 1) * 0x5A + 10 + m * 20
         return unpack_from('<hh16b', self.info, b)
+
+    def bar(self, s, m):
+        """The two pilots in the bar before this mission, -1: nobody. The
+        first has conversation 4 of the briefing packet, the second 3."""
+        return unpack_from('<bb', self.seats, ((s - 1) * 4 + m) * 2)
 
 
 def briefing_packet(campaign, series, mission):

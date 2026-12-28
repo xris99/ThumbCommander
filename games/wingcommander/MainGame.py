@@ -123,6 +123,7 @@ TITLE_ROOM = 122000
 SCENE_ROOM = 75000
 SHIP_NAMES = (b'Hornet', b'Rapier', b'Scimitar', b'Raptor')
 CAMPAIGNS = (b'Wing Commander', b'Secret Missions', b'Secret Missions 2')
+SM2_PILOTS = (b'DOOMSDAY', b'JAZZ')     # 11 and 12, who are not in ai.wc
 CAMPAIGN_FRAMES = (0, 2, 3)    # ti4.wcs button of each campaign: the set
                                # runs Vega, Continue, Secret, its sequel,
                                # Options, Exit, so campaigns 1 and 2 skip
@@ -574,7 +575,9 @@ class Game:
         self._play_music(music)
         import talk
         st = self.st
-        pk = D.briefing_packet(st.campaign, st.series, st.mission)
+        # of the mission `mis`: at the debriefing the campaign has moved
+        # on to the next one already
+        pk = D.briefing_packet(*mis.place)
         pilot = -1
         if which == 1:
             # who stands by at the debriefing, if he is alive
@@ -597,16 +600,31 @@ class Game:
         sys.modules.pop('roomseq', None)
         collect()
 
+    def bar_menu(self, mis):
+        """Who can be talked to (RecRoom, killbrd.c): Shotglass, and the
+        pilots who sit there, if they are still alive. Returns the menu's
+        lines and the conversation of each."""
+        items = [b'Talk to SHOTGLASS']
+        talks = [2]
+        seats = self.camp.bar(mis.place[1], mis.place[2])
+        for i in (0, 1):
+            p = seats[i]
+            if p >= 0 and self.st.alive(p):
+                items.append(b'Talk to ' + (
+                    SM2_PILOTS[p - 11] if p > 10 else self.ai.pilots[p][1]))
+                talks.append(4 - i)
+        return items, talks
+
     def rec_room(self, mis):
         self._play_music(30)
+        items, talks = self.bar_menu(mis)
         k = 0
         while True:
-            k = ui.menu(b'REC ROOM', [b'The bartender', b'Left table',
-                                      b'Right table'], k,
+            k = ui.menu(b'REC ROOM', items, k,
                         pic='recroom_128_96.COL.bin')
             if k < 0:
                 return
-            self.talk(b'REC ROOM', mis, 2 + k, 'bar_128_61.COL.bin')
+            self.talk(b'REC ROOM', mis, talks[k], 'bar_128_61.COL.bin')
 
     def kill_board(self):
         self._play_music(30)
@@ -841,7 +859,7 @@ class Game:
         # gameflow.c:468-469: a wingman who did not come back is buried
         # after the debriefing, before the office visit and the report
         if out.wingman_lost:
-            self.funeral(0)
+            self.funeral(0, out)
         self.summary(out, mis)
         campaign.apply_awards(st, out)
         st.save()
@@ -1009,10 +1027,11 @@ class Game:
         sys.modules.pop('scene', None)
         collect()
 
-    def funeral(self, kind):
+    def funeral(self, kind, out=None):
         """funeral_sequence (docs/06 6.2): the honour guard at the
         casket. kind 1 when the player died (gameflow.c:407), kind 0
-        when a wingman did not come back (:469). The scene module is
+        when a wingman did not come back (:469), with the mission he
+        died in as `out`. The scene module is
         held only while it runs, like a conversation or a meanwhile."""
         self._play_music(32, branch=1)
 
@@ -1028,7 +1047,7 @@ class Game:
         import funeralseq
         mem('funeral')
         try:
-            funeralseq.funeral(kind, self.ai, self.st,
+            funeralseq.funeral(kind, self.ai, self.st, out,
                                music_finished=music_finished,
                                leave_music=leave_music)
         finally:

@@ -21,6 +21,9 @@ import wcmath as M
 import wcdata as D
 
 NSHIP = 10
+RATING_PLAYER = 8              # a pilot with a name has the rating pilot - 5:
+                               # 0-7 the wingmen, 8 the player, 9-12 the
+                               # Kilrathi aces; everybody else has -1
 NOBJ = 44
 
 # The fields Obj.clear writes, in clear's order. tool/wc1_check.py runs
@@ -649,8 +652,11 @@ class World:
         lvl = min(pilot, 17)
         ob.turn_int = self.ai.turn[lvl]
         ob.turn_reg = 1 + (ob.i % ob.turn_int)
+        # only a pilot with a name is your wingman (init_mission, pilot 5 to
+        # 13), not an unknown one who joins the formation later
         if ob.mtype == MT_WINGMAN and ob.side == SIDE_CONFED and \
-                rec[19] == mis.player_ship:
+                rec[19] == mis.player_ship and \
+                0 <= ob.rating < RATING_PLAYER:
             self.wingman = ob.i
         if ob.mtype == MT_WARP_ARRIVE:
             # check_futurion: not there yet; futurion() brings it in
@@ -889,8 +895,10 @@ class World:
     def explode(self, attacker, victim):
         """explode + Explosion. attacker / victim are slot indices."""
         ob = self.o[victim]
-        if victim < NSHIP and ob.rating != -1 and ob.rating != 3:
-            # named pilots survive every other killing blow
+        if victim < NSHIP and ob.rating != -1 and \
+                ob.rating != RATING_PLAYER:
+            # pilots with a name survive every other killing blow, but not
+            # the player (wc1-re calls his rating RATING_ACE_ICEMAN)
             if rndle(1) == 0:
                 return 0
         if ob.cls >= C_SHIP and ob.special == SM_DYING:
@@ -912,7 +920,7 @@ class World:
                 elif attacker == self.wingman:
                     self.wing_kills += 1
         if ob.cls >= C_SHIP:
-            if ob.rating != -1 and ob.rating != 3 and 0 <= ob.rating < 8:
+            if 0 <= ob.rating < RATING_PLAYER:
                 # personality_killed (committed when the mission is over)
                 self.deaths.append(ob.rating)
             if self.wingman == victim:

@@ -46,9 +46,15 @@ After every mission (`PostMission` + `UpdateSeries` ->
   costs a point (and the first ejection earns the Golden Sun);
 - the mission's medal is awarded if the medal score reaches the value
   in `CAMP.00x` (losing your wingman lowers the score used);
-- wingmen who died stay dead and conversation branches test for it. In
-  the original their seat in the bar stays empty; the port's bar does not
-  look yet (11.2 L).
+- wingmen who died stay dead: conversation branches test for it, and the
+  bar does not offer them any more (`Game.bar_menu`, `State.alive`). In
+  Secret Missions 2 Doomsday and Jazz fly in the places of Paladin and
+  Bossman, and their deaths are noted there.
+
+From here on `State.series` and `State.mission` name the *next* mission,
+and after the last one the series is -1. The debriefing and the funeral
+still belong to the one just flown: they take it from the `Mission`
+(`place`) or from the `Outcome`, never from the state.
 
 Mission score is the sum of the per-objective scores of the objectives
 achieved (16 score bytes per mission in `CAMP.00x`), computed by
@@ -247,6 +253,11 @@ and a half times that in 20 turns.
 
 Shields recharge over time (`replenish_shields`); armour does not.
 
+A **killing blow** (`explode`) does not always kill: pilots with a name,
+your wingmen and the Kilrathi aces, survive every other one. You never do.
+In wc1-re the test reads `RATING_ACE_ICEMAN`, but a rating is the pilot's
+number less 5, so its 8 is pilot 13, the player (`RATING_PLAYER`).
+
 **Collisions** (`collide`): the original tests positions once per
 turn, so fast bolts can pass through thin targets. The port uses a
 swept test along the turn's path. Ships that touch `bump` each other: they exchange
@@ -424,8 +435,10 @@ The letters are the packages of chapter 11.
   converted campaign with a simple bot: 76 missions, no crash. It
   proves that data loads and the simulation survives, not that a
   mission is winnable. It also tests the direction of the ship pictures,
-  an escort, three ambushes, the rules of the flight music, and that every
-  conversation runs to its end without a key.
+  an escort, three ambushes, the rules of the flight music, that every
+  conversation runs to its end without a key, that each wingman is
+  buried with his own words after the debriefing of the mission he died
+  in, who is offered in the bar, and who survives a killing blow.
 
 Neither can see speed, memory or how it sounds. Those need a device; its
 log lines are explained in 4.4.1 and 12.5.
