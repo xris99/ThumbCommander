@@ -278,7 +278,7 @@ class FrameBuffer:
         for sy in range(source.height):
             for sx in range(source.width):
                 col = source.pixel(sx, sy)
+                if col is not None and palette:
+                    col = palette.pixel(col, 0)
                 if col is not None and col != key:
-                    if palette:
-                        col = palette.pixel(col, 0)
                     self.pixel(x + sx, y + sy, col)

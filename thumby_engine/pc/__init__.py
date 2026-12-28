@@ -20,7 +20,8 @@
 #      engine_draw, _thread, audio, thumbyButton, thumbyHardware - plus the
 #      pygame audio module under thumby_engine.audio.hardware, so the
 #      platform module's audio import transparently picks it up (and in
-#      thumby mode the grayscale display under thumby_engine.display.grayscale)
+#      thumby mode the grayscale display under thumby_engine.display.grayscale,
+#      in color mode color_pix under thumby_engine.display.color_asm)
 #   4. chdirs into the game directory (runtime state: keymap.json,
 #      settings.json, .pc_wrapper_settings.json, ...)
 #
@@ -87,6 +88,7 @@ def bootstrap(local_root=None, mode='color'):
     from . import engine_io
     from . import engine_draw
     from . import grayscale_display
+    from . import color_pix
     from . import _thread
     from . import thumbyButton
     from . import thumbyHardware
@@ -122,6 +124,9 @@ def bootstrap(local_root=None, mode='color'):
         sys.modules['thumby_engine.display.grayscale'] = grayscale_display
     else:
         sys.modules['engine_io'] = engine_io
+        # The same trick for the pixel loops of display/color.py: the
+        # device has them in assembler.
+        sys.modules['thumby_engine.display.color_asm'] = color_pix
 
     # 6. Runtime state (keymap.json, settings.json, .pc_wrapper_settings.json,
     #    campaign_saves.json) is written relative to cwd

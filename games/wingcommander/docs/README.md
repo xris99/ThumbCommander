@@ -26,7 +26,7 @@ Read `../README.md` first for what the game is and how to run it. Then:
 
 ## Status
 
-December 27, 2026. What is open is described in chapter 11; the letters
+December 28, 2026. What is open is described in chapter 11; the letters
 are its packages.
 
 | Area | State | Open |
@@ -35,9 +35,9 @@ are its packages.
 | Flight model, weapons, damage, pilot AI, manoeuvres | done | what 4.10 lists as simplified (B, E, J) |
 | 3-D view, cockpits, radar, displays | done | planets in the sky (G), other views (J) |
 | Autopilot, escorts, ambushes, asteroid and mine fields | done | the picture of the journey (J) |
-| Briefing, debriefing, bar conversations | done: talking heads, briefing room and flight deck, lines that go on by themselves, all branch tests | the bar as a room, seats of dead pilots (F) |
+| Briefing, debriefing, bar conversations | done: talking heads, briefing room and flight deck, lines that go on by themselves, all branch tests | the bar as a room (F); dead pilots still sit there (L) |
 | "Meanwhile..." scenes between series | done | |
-| Scenes around a flight | done: hangar, deck, launch, fly-off, landing, death, ejection, stranded, funeral | their sound effects (H) |
+| Scenes around a flight | done: hangar, deck, launch, fly-off, landing, death, ejection, stranded, funeral | their sound effects (H); a wingman's funeral buries all eight (L) |
 | Intro, title, main menu | done | |
 | Medals, promotion, transfer, endings | text pages | the scenes (C, D) |
 | Radio | four orders, the landing request, four made-up lines | nearly all of it (A) |

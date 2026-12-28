@@ -31,8 +31,9 @@ def asm_thumb(func):
 class ptr32:
     """Pointer to 32-bit integers - for viper compatibility"""
     def __init__(self, obj):
-        if isinstance(obj, (list, bytearray, bytes, memoryview)):
-            self._obj = obj
+        if isinstance(obj, (list, bytearray, bytes, memoryview,
+                            MicroPythonArray)):
+            self._obj = obj             # the object itself: writes go there
         elif hasattr(obj, '__iter__'):
             self._obj = list(obj)
         else:

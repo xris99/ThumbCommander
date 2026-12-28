@@ -660,6 +660,8 @@ class Grayscale:
             return
         if y + height < 0 or y >= _HEIGHT:
             return
+        if width <= 0 or height <= 0:
+            return
         buffer = self.buffer
         shading = self.shading
 
@@ -706,6 +708,8 @@ class Grayscale:
                 dsty = 0
         if dsty + height > _HEIGHT:
             height = _HEIGHT - dsty
+        if width <= 0 or height <= 0:
+            return
 
         srco = (srcy >> 3) * stride + srcx
         srcm = 1 << (srcy & 7)
@@ -766,6 +770,8 @@ class Grayscale:
             return
         if y + height < 0 or y > _HEIGHT - 1:
             return
+        if width <= 0 or height <= 0:
+            return
         buffer = self.buffer
         shading = self.shading
 
@@ -795,6 +801,8 @@ class Grayscale:
             xFirst = 0
         if xStart + width > _WIDTH:
             blitWidth = _WIDTH - xStart
+        if xFirst >= blitWidth or yFirst >= blitHeight:
+            return
 
         while y < blitHeight:
             x = xFirst

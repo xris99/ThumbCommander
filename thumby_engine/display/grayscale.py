@@ -8,6 +8,7 @@ from array import array
 from thumbyButton import buttonA, buttonB, buttonU, buttonD, buttonL, buttonR
 from sys import modules
 from ..util.fpmath import fpmul, fpdiv
+from . import grayscale_asm as _asm
 __version__ = '4.0.2-hemlock'
 
 emulator = None
@@ -154,6 +155,10 @@ _WIDTH = const(72)
 _HEIGHT = const(40)
 _BUFF_SIZE = const((_HEIGHT // 8) * _WIDTH)
 _BUFF_INT_SIZE = const(_BUFF_SIZE // 4)
+
+# what grayscale_asm.blit_row() reads: 10 values and a step for each of up
+# to 72 pixels
+_blit_par = array('i', [0] * 82)
 
 
 class Grayscale:
@@ -647,17 +652,8 @@ class Grayscale:
     def _deinit_grayscale(self):
         pass
 
-    @micropython.viper
-    def fill(self, colour:int):
-        buffer = ptr32(self.buffer)
-        shading = ptr32(self.shading)
-        f1 = -1 if colour & 1 else 0
-        f2 = -1 if colour & 2 else 0
-        i = 0
-        while i < _BUFF_INT_SIZE:
-            buffer[i] = f1
-            shading[i] = f2
-            i += 1
+    def fill(self, colour):
+        _asm.fill(self.drawBuffer, colour, _BUFF_INT_SIZE, _BUFF_SIZE)
 
 
     @micropython.viper
@@ -920,23 +916,25 @@ class Grayscale:
             x += font_space
 
 
+    # The two sprite functions work out in viper what is visible, and
+    # leave the pixels of each row to the assembler. They must stay viper:
+    # as plain Python this part takes longer than the assembler saves.
+
     @micropython.viper
     def blit(self, src, x:int, y:int, width:int, height:int, key:int, mirrorX:int, mirrorY:int):
         if x+width < 0 or x >= _WIDTH:
             return
         if y+height < 0 or y >= _HEIGHT:
             return
-        buffer = ptr8(self.buffer)
-        shading = ptr8(self.shading)
 
         if isinstance(src, (tuple, list)):
-            shd = 1
-            src1 = ptr8(src[0])
-            src2 = ptr8(src[1])
+            src1 = src[0]
+            src2 = src[1]
+            flags = 3
         else:
-            shd = 0
-            src1 = ptr8(src)
-            src2 = ptr8(0)
+            src1 = src
+            src2 = src
+            flags = 2
 
         stride = width
 
@@ -970,43 +968,42 @@ class Grayscale:
                 dsty = 0
         if dsty+height > _HEIGHT:
             height = _HEIGHT - dsty
+        if width <= 0 or height <= 0:
+            return
+        if key == -1:
+            key = 4                     # no pixel has this colour
 
         srco = (srcy >> 3) * stride + srcx
         srcm = 1 << (srcy & 7)
 
         dsto = (dsty >> 3) * _WIDTH + dstx
         dstm = 1 << (dsty & 7)
-        dstim = 255 - dstm
+
+        row = _asm.blit_row
+        buf = self.drawBuffer
+        par = _blit_par
+        p = ptr32(par)
+        p[2] = width
+        p[6] = key
+        p[7] = flags
+        p[9] = _BUFF_SIZE
+        i = 0
+        while i < width:
+            p[10 + i] = sdx
+            i += 1
 
         while height != 0:
-            srcco = srco
-            dstco = dsto
-            i = width
-            while i != 0:
-                v = 0
-                if src1[srcco] & srcm:
-                    v = 1
-                if shd and (src2[srcco] & srcm):
-                    v |= 2
-                if (key == -1) or (v != key):
-                    if v & 1:
-                        buffer[dstco] |= dstm
-                    else:
-                        buffer[dstco] &= dstim
-                    if v & 2:
-                        shading[dstco] |= dstm
-                    else:
-                        shading[dstco] &= dstim
-                srcco += sdx
-                dstco += 1
-                i -= 1
+            p[0] = dsto
+            p[1] = srco
+            p[3] = dstm
+            p[4] = 255 - dstm
+            p[5] = srcm
+            p[8] = 40                   # the row moves it on
+            row(buf, src1, src2, par)
             dstm <<= 1
             if dstm & 0x100:
                 dsto += _WIDTH
                 dstm = 1
-                dstim = 0xfe
-            else:
-                dstim = 255 - dstm
             if mirrorY:
                 srcm >>= 1
                 if srcm == 0:
@@ -1025,70 +1022,76 @@ class Grayscale:
 
     @micropython.viper
     def blitScaled(self, src, x:int, y:int, width:int, height:int, key:int, mirrorX:int, mirrorY:int, scale:int, realWidth:int):
-        if(x+width<0 or x>71):
+        # the visible columns and rows of the scaled sprite
+        xFirst = 0
+        if x < 0:
+            xFirst = 0 - x
+        count = width
+        if x + count > _WIDTH:
+            count = _WIDTH - x
+        count -= xFirst
+        yFirst = 0
+        if y < 0:
+            yFirst = 0 - y
+        yEnd = height
+        if y + yEnd > _HEIGHT:
+            yEnd = _HEIGHT - y
+        if count <= 0 or yFirst >= yEnd:
             return
-        if(y+height<0 or y>39):
-            return
-        buffer = ptr8(self.buffer)
-        shading = ptr8(self.shading)
-    
+
         if isinstance(src, (tuple, list)):
-            shd = 1
-            src1 = ptr8(src[0])
-            src2 = ptr8(src[1])
+            src1 = src[0]
+            src2 = src[1]
+            flags = 3
         else:
-            shd = 0
-            src1 = ptr8(src)
-            src2 = ptr8(0)
-    
-        xStart=int(x)
-        yStart=int(y)
-        
-        yFirst=0-yStart
-        blitHeight=height
-        if yFirst<0:
-            yFirst=0
-        if yStart+height>40:
-            blitHeight = 40-yStart
-        y=yFirst
-        
-        xFirst=0-xStart
-        blitWidth=width
-        if xFirst<0:
-            xFirst=0
-        if xStart+width>72:
-            blitWidth = 72-xStart
-            
-        while y < blitHeight:
-            x=xFirst
-            while x < blitWidth:
-                sy = (((height-1-y if mirrorY==1 else y)*scale)>>8)
-               
-                i = (sy >> 3) * realWidth + (((width-1-x if mirrorX==1 else x)*scale)>>8)
-                pixel_pos = ((yStart+y) >> 3) * int(72) + xStart+x
-                bit_pos = 1 << ((yStart+y) & 0x07)
-                
-                # Determine the color (0-3) based on both buffers
-                color = 0
-                if src1[i] & (1 << (sy & 0x07)):
-                    color |= 1
-                if shd == 1 and (src2[i] & (1 << (sy & 0x07))):
-                    color |= 2
-                    
-                if color != key:
-                    if color & 1:
-                        buffer[pixel_pos] |= bit_pos
-                    else:
-                        buffer[pixel_pos] &= 0xff ^ bit_pos
-                        
-                    if shd == 1:
-                        if color & 2:
-                            shading[pixel_pos] |= bit_pos
-                        else:
-                            shading[pixel_pos] &= 0xff ^ bit_pos
-                x+=1
-            y+=1
-    
+            src1 = src
+            src2 = src
+            flags = 0                   # leaves the shading as it is
+        if key == -1:
+            key = 4                     # no pixel has this colour
+
+        row = _asm.blit_row
+        buf = self.drawBuffer
+        par = _blit_par
+        p = ptr32(par)
+        p[2] = count
+        p[6] = key
+        p[7] = flags
+        p[9] = _BUFF_SIZE
+
+        # the steps from one source column to the next
+        sx = xFirst
+        dx = 1
+        if mirrorX == 1:
+            sx = width - 1 - xFirst
+            dx = -1
+        first = (sx * scale) >> 8
+        before = first
+        i = 1
+        while i < count:
+            sx += dx
+            now = (sx * scale) >> 8
+            p[9 + i] = now - before
+            before = now
+            i += 1
+        p[9 + count] = 0
+
+        while yFirst < yEnd:
+            sy = yFirst
+            if mirrorY == 1:
+                sy = height - 1 - yFirst
+            sy = (sy * scale) >> 8
+            dy = y + yFirst
+            dstm = 1 << (dy & 7)
+            p[0] = (dy >> 3) * _WIDTH + x + xFirst
+            p[1] = (sy >> 3) * realWidth + first
+            p[3] = dstm
+            p[4] = 255 - dstm
+            p[5] = 1 << (sy & 7)
+            p[8] = 40                   # the row moves it on
+            row(buf, src1, src2, par)
+            yFirst += 1
+
     @micropython.native
     def drawSpriteWithScale(self, s):
         self.blitScaled(s.bitmap, s.x, s.y, s.scaledWidth, s.scaledHeight, s.key, s.mirrorX, s.mirrorY, fpdiv(256<<16, s.scale)>>16, s.width)

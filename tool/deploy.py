@@ -62,8 +62,7 @@ Code deployment:
     (RP2040, Cortex-M0+) and armv7emsp for the ThumbyColor (RP2350,
     the arch verified on the device). A file's plain parts stay
     bytecode, its @micropython.native/@viper parts become machine
-    code; if the device ever reports an incompatible arch, use
-    --arch rv32imc (the firmware's RISC-V core).
+    code; the Thumb ASM engine modules require the default ARM architecture.
 
 Transport:
   * by default everything is staged under build/<platform>/ (the
@@ -196,10 +195,12 @@ ENGINE_COMMON = [
 ]
 ENGINE_THUMBY = [
     'thumby_engine/display/grayscale.py',
+    'thumby_engine/display/grayscale_asm.py',
     'thumby_engine/cutscene/grayscale.py',
 ]
 ENGINE_THUMBYCOLOR = [
     'thumby_engine/display/color.py',
+    'thumby_engine/display/color_asm.py',
     'thumby_engine/audio/hardware.py',
     'thumby_engine/cutscene/color.py',
 ]
@@ -234,9 +235,8 @@ def asset_files_for(platform, names):
 # -march=<arch>, not '-march <arch>' (the space form is a usage error).
 #   thumby      : RP2040, Cortex-M0+  -> armv6m   (ARMv6-M)
 #   thumbycolor : RP2350, Cortex-M33  -> armv7emsp - the arch the device
-#                 firmware accepts (verified on the device); use
-#                 --arch rv32imc if it ever reports an incompatible
-#                 arch (the RP2350's RISC-V core). A single -march
+#                 firmware accepts (verified on the device); the Thumb ASM
+#                 engine modules require the default ARM architecture. A single -march
 #                 compiles a file's plain parts as bytecode and its
 #                 @micropython.native/@viper parts as machine code.
 DEFAULT_ARCH = {
@@ -491,7 +491,7 @@ def main():
     ap.add_argument('--arch', metavar='ARCH', default=None,
                     help='mpy-cross -march= override (default per target: '
                          'armv6m for thumby, armv7emsp for thumbycolor; '
-                         'rv32imc for the RP2350 RISC-V core)')
+                         'rv32imc is unsupported by the Thumb ASM modules)')
     ap.add_argument('--no-compile', action='store_true',
                     help='stage plain .py sources instead of .mpy '
                          '(debug only - source costs a lot of RAM on '
@@ -510,6 +510,10 @@ def main():
                     help='push to the device via mpremote (optionally with a'
                          ' target such as an IP address)')
     args = ap.parse_args()
+    if args.arch and args.arch.lower() == 'rv32imc':
+        raise SystemExit(
+            'error: --arch rv32imc is unsupported by the Thumb ASM engine '
+            'modules; use the default ARM architecture')
 
     platforms = (['thumby', 'thumbycolor'] if args.platform == 'all'
                  else [args.platform])

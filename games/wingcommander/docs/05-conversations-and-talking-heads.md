@@ -348,6 +348,9 @@ obvious there.
   (`:468-473`), both at the scene viewport's (0, 0) with the hot spot at
   the viewport's corner; on the device that is (-hx, 16 - hy), clipped to
   rows 16..78 (`Talk.close_talk`).
+- The funeral of a wingman has one text for all eight pilots; branch test
+  30 (`wing_status` 1, died in the mission just flown) picks the part. This
+  does not work yet, see 11.2 L.
 - The overlay (0x40) is TALKING.VGA section 11, frame min(face, 1) at
   (0, 0) (`cmpgn.c:458-461`), here `ovl.wcs`.
 - Conversation text colours: the 12-entry table is in `ai.wc`; Secret

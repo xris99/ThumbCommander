@@ -10,14 +10,22 @@ from utime import ticks_ms, ticks_diff, ticks_add, sleep_ms
 import framebuf
 from machine import Timer, Pin
 from ..util.fpmath import fpmul, fpdiv
+from . import color_asm as _asm     # on the PC this is pc/color_pix.py
 
 timer = Timer()
 
 # The device's engine sends its buffer with every tick that is due and then
 # clears it to black. The PC emulation keeps the picture.
 TICK_CLEARS = sys.implementation.name != 'cpython'
+if TICK_CLEARS:
+    from engine_draw import back_fb_data
 
 PC = get_constants(True)  # Force ThumbyColor constants
+_COPY_WORDS = PC.WIDTH * PC.HEIGHT * 2 // 4
+
+# what the rows of color_asm.py read: 5 values and a step for each of up
+# to 128 pixels
+_row_par = array('i', [0] * 133)
 
 buzzer = Pin(5, Pin.OUT)
 def _rumble(duration:int):
@@ -42,14 +50,9 @@ class ColorDisplay:
         # Create a framebuffer object from our buffer for blitting
         self.internal_fb = framebuf.FrameBuffer(self.buffer, PC.WIDTH, PC.HEIGHT, framebuf.RGB565)
 
-        # Pre-allocate lookup tables for scaled sprites (max 128 pixels)
-        self._x_table = array('H', [0] * 128)
-        self._y_table = array('H', [0] * 128)
-
         # Reusable row scratch for _stream_sprite_to_fb (allocated on first use)
         self._row_w = 0
         self._row_buffer = None
-        self._row_fb = None
 
         # The engine is game-agnostic: font and target FPS are supplied by
         # the game (e.g. display.setFont(PC.FONT_FILE, ...) / setFPS(PC.FPS)).
@@ -77,16 +80,16 @@ class ColorDisplay:
         the swap: keep the object, never a memoryview of it."""
         if not TICK_CLEARS or self._front is not None:
             return
-        from engine_draw import back_fb_data, front_fb_data
+        from engine_draw import front_fb_data
         data = back_fb_data()
-        data[:] = self.buffer
+        _asm.copy32(data, self.buffer, _COPY_WORDS, 0)
         self.buffer = data
         self.internal_fb = self.engine_fb
         self._front = front_fb_data()
 
     def fill(self, color):
         """Fill screen with color"""
-        self.internal_fb.fill(color)
+        _asm.fill(self.buffer, color, _COPY_WORDS, 0)
         # a new picture begins: poll() keeps the old one on the screen
         # until update() says that this one is done
         self._begun = ticks_ms() | 1
@@ -111,96 +114,125 @@ class ColorDisplay:
         """Draw text"""
         self.internal_fb.text(text, x, y, color)      
     
+    @micropython.native
     def drawSprite(self, sprite):
-        if sprite.key == -1:  # No transparency
-            self.internal_fb.blit(sprite.sprite_fb, sprite.x, sprite.y)
-        else:
-            self.internal_fb.blit(sprite.sprite_fb, sprite.x, sprite.y, sprite.key)
-    
-    @micropython.native  
+        self._blit_rows(sprite.frame_data, sprite.x, sprite.y, sprite.width,
+                        sprite.height, sprite.key)
+
+    @micropython.native
     def drawSpriteWithScale(self, sprite):
-        """Draw scaled sprite with viper-optimized lookup tables"""
-        scale = fpdiv(256<<16, sprite.scale)>>16
+        self._blit_scaled(sprite.frame_view, sprite.x, sprite.y,
+                          sprite.scaledWidth, sprite.scaledHeight, sprite.key,
+                          sprite.width, fpdiv(256<<16, sprite.scale)>>16,
+                          1 if sprite.mirrorX else 0,
+                          1 if sprite.mirrorY else 0)
 
-        # Fill pre-allocated tables in viper (no Python allocation)
-        self._fillLookupTables(self._x_table, self._y_table,  sprite.scaledWidth, sprite.scaledHeight, scale,
-                               1 if sprite.mirrorX else 0, 1 if sprite.mirrorY else 0)
-
-        self._blitWithTables(sprite.frame_view, sprite.x, sprite.y,  sprite.scaledWidth, sprite.scaledHeight,
-                             sprite.key, self._x_table, self._y_table, sprite.width)
-
-    @micropython.viper
-    def _fillLookupTables(self, x_table, y_table, width:int, height:int, scale:int, mirrorX:int, mirrorY:int):
-        """Fill lookup tables in viper - no Python allocation"""
-        xt = ptr16(x_table)
-        yt = ptr16(y_table)
-
-        if mirrorX:
-            w1 = width - 1
-            x = 0
-            while x < width:
-                xt[x] = ((w1 - x) * scale) >> 8
-                x += 1
-        else:
-            x = 0
-            while x < width:
-                xt[x] = (x * scale) >> 8
-                x += 1
-
-        if mirrorY:
-            h1 = height - 1
-            y = 0
-            while y < height:
-                yt[y] = ((h1 - y) * scale) >> 8
-                y += 1
-        else:
-            y = 0
-            while y < height:
-                yt[y] = (y * scale) >> 8
-                y += 1
+    # These two work out in viper what is visible, and leave the pixels of
+    # each row to the assembler. They must stay viper: as plain Python this
+    # part takes longer than the assembler saves.
 
     @micropython.viper
-    def _blitWithTables(self, src_data, x:int, y:int, width:int, height:int, key:int,
-                        x_table, y_table, realWidth:int):
-        """Optimized blit using pre-computed lookup tables"""
-        if x + width < 0 or x >= 128 or y + height < 0 or y >= 128:
+    def _blit_rows(self, src, x:int, y:int, width:int, height:int, key:int):
+        """A picture of `width` x `height` RGB565 pixels at (x, y)."""
+        count = width
+        first = 0
+        if x < 0:
+            first = 0 - x
+            count += x
+            x = 0
+        if x + count > 128:
+            count = 128 - x
+        if y < 0:
+            first += (0 - y) * width
+            height += y
+            y = 0
+        if y + height > 128:
+            height = 128 - y
+        if count <= 0 or height <= 0:
+            return
+        if key < 0 or key > 65535:
+            key = 65536                 # no pixel has this colour
+
+        row = _asm.blit_rgb_row
+        buf = self.buffer
+        par = _row_par
+        p = ptr32(par)
+        p[0] = (y * 128 + x) * 2
+        p[1] = first * 2
+        p[2] = count
+        p[3] = key
+        while height > 0:
+            row(buf, src, src, par)
+            p[0] = p[0] + 256
+            p[1] = p[1] + width * 2
+            height -= 1
+
+    @micropython.viper
+    def _blit_scaled(self, src, x:int, y:int, width:int, height:int, key:int,
+                     realWidth:int, scale:int, mirrorX:int, mirrorY:int):
+        """A sprite of `realWidth` pixels a row, drawn `width` x `height`;
+        `scale` is the step in the sprite for a pixel, times 256."""
+        # the visible columns and rows
+        xFirst = 0
+        if x < 0:
+            xFirst = 0 - x
+        count = width
+        if x + count > 128:
+            count = 128 - x
+        count -= xFirst
+        yFirst = 0
+        if y < 0:
+            yFirst = 0 - y
+        yEnd = height
+        if y + yEnd > 128:
+            yEnd = 128 - y
+        if count <= 0 or yFirst >= yEnd:
             return
 
-        fb = ptr16(self.buffer)
-        src = ptr16(src_data)
-        xt = ptr16(x_table)
-        yt = ptr16(y_table)
+        row = _asm.scaled_row
+        buf = self.buffer
+        par = _row_par
+        p = ptr32(par)
+        p[0] = ((y + yFirst) * 128 + x + xFirst) * 2
+        p[2] = count
+        p[3] = key
+        p[4] = 1
+        if key < 0 or key > 65535:
+            p[4] = 0
 
-        xStart = int(x)
-        yStart = int(y)
+        # the steps from one source column to the next
+        sx = xFirst
+        dx = 1
+        if mirrorX:
+            sx = width - 1 - xFirst
+            dx = -1
+        first = (sx * scale) >> 8
+        before = first
+        i = 1
+        while i < count:
+            sx += dx
+            now = (sx * scale) >> 8
+            p[4 + i] = (now - before) * 2
+            before = now
+            i += 1
+        p[4 + count] = 0
 
-        # Clipping
-        yFirst = 0
-        if yStart < 0:
-            yFirst = -yStart
-        blitHeight = height
-        if yStart + height > 128:
-            blitHeight = 128 - yStart
+        while yFirst < yEnd:
+            sy = yFirst
+            if mirrorY:
+                sy = height - 1 - yFirst
+            sy = (sy * scale) >> 8
+            p[1] = (sy * realWidth + first) * 2
+            row(buf, src, src, par)
+            p[0] = p[0] + 256
+            yFirst += 1
 
-        xFirst = 0
-        if xStart < 0:
-            xFirst = -xStart
-        blitWidth = width
-        if xStart + width > 128:
-            blitWidth = 128 - xStart
-
-        # Main blit loop with table lookups (no per-pixel arithmetic)
-        dy = yFirst
-        while dy < blitHeight:
-            src_row = yt[dy] * realWidth
-            dst_row = (yStart + dy) * 128 + xStart
-            dx = xFirst
-            while dx < blitWidth:
-                pixel = src[src_row + xt[dx]]
-                if pixel != key:
-                    fb[dst_row + dx] = pixel
-                dx += 1
-            dy += 1
+    def _copy_to_engine(self):
+        if TICK_CLEARS:
+            _asm.copy32(back_fb_data(), self.buffer, _COPY_WORDS, 0)
+        else:
+            # the PC draws its window with this
+            self.engine_fb.blit(self.internal_fb, 0, 0)
 
     @micropython.native  
     def draw_sprite_from_file(self, filename, x=0, y=0, key=-1):
@@ -221,13 +253,12 @@ class ColorDisplay:
         if self._row_w != width:
             self._row_w = width
             self._row_buffer = bytearray(width * 2)
-            self._row_fb = framebuf.FrameBuffer(self._row_buffer, width, 1, framebuf.RGB565)
         row_buffer = self._row_buffer
-        row_fb = self._row_fb
-        internal_fb = self.internal_fb
-        for row in range(height):
+        row = 0
+        while row < height:
             file_handle.readinto(row_buffer)
-            internal_fb.blit(row_fb, x, y + row, key)
+            self._blit_rows(row_buffer, x, y + row, width, 1, key)
+            row += 1
 
     def draw_open_sprite(self, file_handle, x, y, width, height, key):
         """Draw a single-frame .COL sprite from an already-open handle
@@ -254,10 +285,10 @@ class ColorDisplay:
             while (time_to_next_tick() > 0):
                 pass
             if TICK_CLEARS and not self._ready:
-                self.engine_fb.blit(self.internal_fb, 0, 0)
+                self._copy_to_engine()
             tick()
         # Blit our internal buffer to the engine's framebuffer
-        self.engine_fb.blit(self.internal_fb, 0, 0)
+        self._copy_to_engine()
         self._ready = True
 
     def poll(self):
@@ -271,10 +302,10 @@ class ColorDisplay:
                 return False
             ticked = tick()
             if ticked:
-                self.buffer[:] = self._front
+                _asm.copy32(self.buffer, self._front, _COPY_WORDS, 0)
             return ticked
         if TICK_CLEARS and not self._ready and time_to_next_tick() <= 0:
-            self.engine_fb.blit(self.internal_fb, 0, 0)
+            self._copy_to_engine()
         ticked = tick()
         if ticked:
             self._ready = False
@@ -371,7 +402,6 @@ class ColorSprite:
             self.frame_data = memoryview(bitmapData)[0:self.bytes_per_frame]
             self.frameCount = len(bitmapData) // self.bytes_per_frame
             self.frame_view = memoryview(self.frame_data)
-            self.sprite_fb = framebuf.FrameBuffer(self.frame_data, self.width, self.height, framebuf.RGB565)
         else:
             print(f"Could not load color sprite; not a color file {bitmapData}")
     
@@ -400,9 +430,6 @@ class ColorSprite:
         
         # Create memoryview for efficient access
         self.frame_view = memoryview(self.frame_data)
-        
-        # Create framebuffer for this sprite (for non-scaled blitting)
-        self.sprite_fb = framebuf.FrameBuffer(self.frame_data, self.width, self.height, framebuf.RGB565)
     
     @micropython.native  
     def setFrame(self, frame):

@@ -2,7 +2,7 @@
 
 What is built, what is open, and in which order it makes sense. This is
 the one list of open work; the other chapters describe their subject and
-point here. State: December 27, 2026, checked against the code.
+point here. State: December 28, 2026, checked against the code.
 
 "PC" means a check that runs on the emulation; "device" means it needs a
 real ThumbyColor.
@@ -29,6 +29,7 @@ Sorted by what a player notices most, in the order proposed for the work.
 
 | # | Package | Chapter | Size |
 |---|---------|---------|------|
+| L | Known errors: funeral, bar | below | small |
 | A | Radio | 7 | large |
 | B | Missile lock | 4.10, 9.4 | small |
 | C | Medal ceremony and colonel's office | 6.2 | medium |
@@ -40,6 +41,26 @@ Sorted by what a player notices most, in the order proposed for the work.
 | I | Secret Missions 2 specials | 4.10 | medium |
 | J | More faithful flight | 4.10 | several small ones |
 | K | Saved games, training simulator | 4.10 | medium |
+
+**L. Known errors.** Parts that are built and do something wrong. None
+needs new art.
+
+1. *Funeral of a wingman*: all eight pilots are buried instead of the one
+   who died. The colonel reads every eulogy, 33 lines instead of 5 or 6,
+   and then the player says goodbye to all eight. Each part of the text is
+   guarded by branch test 30, "died in this mission". It compares the
+   mission of the death with `Talk.cur`, and `_Funeral._talk` makes its
+   `Talk` without the flown mission, so `cur` is the next one, to which
+   `post_mission` has moved on. No test is true and every part is read. The
+   original sets series and mission back to the flown ones until the
+   funeral is over (`gameflow.c:434-437`, `:494-495`). To do: hand the
+   flown mission to the funeral, and test in `tool/wc1_check.py` that each
+   of the eight gets his own lines only.
+2. *Bar, dead pilots*: a pilot who has died still talks at his table (129
+   of the 132 table conversations are the same whether he lives or not).
+   The original leaves his seat empty. Who sits where is in 2.7.
+3. *Bar, empty tables*: the menu always offers both tables. In eight
+   missions nobody sits there, and choosing one shows nothing.
 
 **A. Radio.** Today: four orders, the landing request, and four made-up
 lines for the wingman. The original's 154 lines are on the device
@@ -81,15 +102,7 @@ systems.
 **F. Bar and barracks.** Their pictures stand behind the menus. Wanted:
 `RecRoom` with the barman and the two pilots who sit there (who, is known:
 2.7), and `BarracksScreen` with its animation. The bar menu should name
-the pilots. At present it always offers two tables, and
-
-- a pilot who has died still talks at his table (129 of the 132 table
-  conversations are the same whether he lives or not); the original leaves
-  his seat empty;
-- in eight missions nobody sits at either table, and choosing one shows
-  nothing.
-
-These two are errors of the port; mending them needs no art.
+the pilots. Two errors of that menu are in package L.
 
 **G. Planets in the sky.** The original hangs up to four planets, suns or
 nebulae into the sky of every star system (`init_constellation`, 2.7). The

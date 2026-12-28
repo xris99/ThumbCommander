@@ -48,7 +48,7 @@ After every mission (`PostMission` + `UpdateSeries` ->
   in `CAMP.00x` (losing your wingman lowers the score used);
 - wingmen who died stay dead and conversation branches test for it. In
   the original their seat in the bar stays empty; the port's bar does not
-  look yet (11.2 F).
+  look yet (11.2 L).
 
 Mission score is the sum of the per-objective scores of the objectives
 achieved (16 score bytes per mission in `CAMP.00x`), computed by

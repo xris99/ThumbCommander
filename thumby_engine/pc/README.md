@@ -21,6 +21,7 @@ It emulates the firmware modules the engine and games import:
 | `engine_io`     | `engine_io.py`         | The 9 button ID constants; registered in color mode only - its presence is the platform's ThumbyColor *detector* |
 | `engine_draw`   | `engine_draw.py`       | `back_fb()` → pygame window (color: RGB565→RGB888 blit; thumby: two bitplanes → 4-level grays) |
 | `thumby_engine.display.grayscale` | `grayscale_display.py` | CPython port of the Thumby `Grayscale` driver (`Grayscale`, `Sprite`, `create_sprite`); registered only in thumby mode; also serves the vendored firmware fonts and the emulated device render cost |
+| `thumby_engine.display.color_asm` | `color_pix.py` | The pixel loops of the ThumbyColor driver, which the device has in assembler; registered in color mode, so `display/color.py` is the same file on both |
 | `_thread`       | `_thread.py`           | `start_new_thread()` / lock primitives |
 | `audio`         | `thumby_engine.audio.pc`| pygame.mixer IMA-ADPCM decoder @ 15625 Hz, `open_id`/`play_id`/`close_ids` |
 | `thumbyButton`  | `thumbyButton.py`      | `ButtonClass` over keyboard state, polled once per `tick()` |
@@ -42,7 +43,8 @@ It emulates the firmware modules the engine and games import:
    `THUMBY_EMULATION_MODE` (`engine.py` and `fps_calibration.py` pick
    their per-mode settings key from it):
    - `color`: registers `engine_io`, so `thumby_engine.platform` takes
-     its ThumbyColor branch.
+     its ThumbyColor branch, and `color_pix.py` in place of the
+     assembler module of the color driver.
    - `thumby`: omits `engine_io` and registers `grayscale_display.py`
      under `thumby_engine.display.grayscale` (the same import-alias
      trick as the audio backend), so platform takes its *original-

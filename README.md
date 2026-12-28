@@ -115,10 +115,10 @@ via mpremote. Every module becomes its own `.mpy` (mpy-cross has no
 folder of `.mpy` files, which MicroPython imports just like a single
 file. Each target is compiled with the matching `-march`: `armv6m`
 for the Thumby (RP2040, Cortex-M0+) and `armv7emsp` for the
-ThumbyColor (RP2350 - the arch the device firmware accepts); override
-with `--arch` (e.g. `rv32imc` for the RP2350 RISC-V core). A compile
-failure fails the deploy: the devices have too little RAM to fall
-back to `.py` source.
+ThumbyColor (RP2350 - the arch the device firmware accepts). The Thumb
+ASM engine modules require these default ARM architectures;
+`--arch rv32imc` is rejected. A compile failure fails the deploy: the devices
+have too little RAM to fall back to `.py` source.
 
 Device layout after deployment:
 
