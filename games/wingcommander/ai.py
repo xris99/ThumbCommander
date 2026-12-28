@@ -1295,11 +1295,15 @@ class Brain:
                         ob.gr = signed_random(10) * 5
         elif man == M_OUTA_HERE:
             # Mrout_me / try2rout: break off for good
-            ob.mtype = MT_ROUT
-            ob.objective = O_NONE
-            ob.man = M_NONE
-            if ob.side == SIDE_KILRATHI and rnd(100) < 40:
-                w.say(w.T.names[ob.typ] + b' breaks off', 0xFFE0)
+            if w.arcade is not None:
+                ob.stress = 0
+                self.maneuver_complete(ob)
+            else:
+                ob.mtype = MT_ROUT
+                ob.objective = O_NONE
+                ob.man = M_NONE
+                if ob.side == SIDE_KILRATHI and rnd(100) < 40:
+                    w.say(w.T.names[ob.typ] + b' breaks off', 0xFFE0)
         elif man == M_CHILL:
             self.cruise(ob)
             if self.no_goal(ob):

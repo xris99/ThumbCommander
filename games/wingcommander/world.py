@@ -364,11 +364,12 @@ class Lite:
 
 
 class World:
-    def __init__(self, types, ai, mission, camp):
+    def __init__(self, types, ai, mission, camp, arcade=None):
         self.T = types
         self.ai = ai
         self.mis = mission
         self.camp = camp                 # campaign state (campaign.State)
+        self.arcade = arcade
         self.o = [Obj(i) for i in range(NSHIP)] + \
                  [Lite(i) for i in range(NSHIP, NOBJ)]
         self.tick = 0
@@ -558,6 +559,8 @@ class World:
         self.celerate(ob, d)
 
     def is_alive(self, pilot):
+        if self.arcade is not None:
+            return True
         if 5 <= pilot <= 12:
             return self.camp.death[pilot - 5] == 0
         return True
@@ -815,6 +818,8 @@ class World:
 
     def set_up_next_wave(self):
         mis = self.mis
+        if self.arcade is not None:
+            self.arcade.begin_wave(self.wave)
         if self.wave == -1:
             return
         wn = self.wave + self.nav - 1
@@ -857,6 +862,8 @@ class World:
         self.score += score
         if pilot == 0:
             self.medal_score += score
+            if self.arcade is not None:
+                self.arcade.add_kill(score)
 
     def score_for_kill(self, pilot, victim):
         if victim.side != SIDE_KILRATHI:
@@ -1435,7 +1442,8 @@ class World:
                     if ob.speed > 0:
                         ob.fuel -= 5
         if self.tick % 10 == 0:
-            self.track_objectives()
+            if self.arcade is None:
+                self.track_objectives()
             if self.wave != -1 and not self.enemies_left():
                 self.set_up_next_wave()
         self.hazard_turn()
@@ -1988,6 +1996,8 @@ class World:
         something is in the way, see travel(). Returns 0 when there is
         nowhere to go, 1 for the destination, 2 for enemies, 3 for a field
         of asteroids or mines."""
+        if self.arcade is not None:
+            return False
         objs = self.mis.objectives
         if self.dest >= len(objs):
             return False
@@ -2091,6 +2101,8 @@ class World:
     def check_sphere(self):
         """Entering another nav point's radius sets up its action sphere
         (FindNearestNavPoint). Where two overlap, the one he is in stays."""
+        if self.arcade is not None:
+            return
         typ = self.mis.nav_type
         if self.nav >= 0 and typ[self.nav] == 1 and self.inside(self.nav):
             return

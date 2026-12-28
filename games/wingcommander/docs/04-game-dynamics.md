@@ -404,6 +404,25 @@ now flies the escort of the second mission.
 A flight ends with one of: landed (`R_LANDED` = 1), ejected (2), dead
 (4), aborted (5).
 
+### 4.8.1 Training simulator (training.py)
+
+The Rec Room offers the simulator. Selecting an enemy starts at that
+`MODULE.000` slot and continues through slot 3; the four slots contain the
+1/2/3/4-enemy waves. `Arcade` keeps score, wave, time and bonus state
+outside the campaign save. Player kills add the original score times ten,
+and a completed wave awards its bonus before the next wave or mission.
+The timer and bonus countdown use six original time units per game turn.
+A non-landing run calls `Flight.game_over`: it creates the player's
+explosion, runs the 80-frame external-camera pullback, draws the scaled
+`Game Over` title after frame 20, and plays track 22 before the score page.
+
+Simulator flights use `ck4.wc`, skip campaign planets, navigation,
+autopilot, ejection and enemy rout, and never call `post_mission` or save
+the campaign. Track 20 loops, track 21 announces a wave and track 22
+plays game over. High scores last for the current session; the current
+pilot supplies the player name because the Thumby has no DOS keyboard
+entry screen.
+
 ## 4.9 Conversations (talk.py)
 
 `Talk.run(title, packet, which)` walks the 13-byte records of a scene.
@@ -434,7 +453,7 @@ The letters are the packages of chapter 11.
 | one camera, cockpit front (J) | left / right / rear views, chase, missile camera | `src/view.c` |
 | difficulty untuned: the test bot dies in most missions it does not win quickly (J) | - | - |
 | one saved game (K) | eight, the bunks of the barracks | `src/barracks.c` |
-| no training simulator (K) | | `src/trainsim.c` |
+| training simulator: session-local high scores and the current pilot's name instead of DOS keyboard entry (K) | random high-score table and name entry | `src/trainsim.c` |
 | Secret Missions 2, four missions in a Dralthi: no cockpit, most scenes missing, no disguise (I) | the Kilrathi ignore the ship until its guns hit one of theirs | `src/port/game/campaign.c` |
 
 ## 4.11 Checks
@@ -450,9 +469,10 @@ The letters are the packages of chapter 11.
   an escort, three ambushes, the rules of the flight music, that every
   conversation runs to its end without a key, that every star system
   selects valid planet frames and the planet pass reuses the fixed cache,
+  all four training-simulator missions complete their wave transitions,
   that each wingman is buried with his own words after the debriefing of
-  the mission he died
-  in, who is offered in the bar, and who survives a killing blow.
+  the mission he died in, who is offered in the bar, and who survives a
+  killing blow.
 
 Neither can see speed, memory or how it sounds. Those need a device; its
 log lines are explained in 4.4.1 and 12.5.

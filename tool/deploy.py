@@ -169,7 +169,7 @@ GAMES = {
                        'ui.py', 'wcdata.py', 'wcgfx.py', 'wcmath.py',
                        'sky.py', 'scramble.py', 'launchseq.py',
                        'deathseq.py', 'ejectseq.py', 'funeralseq.py',
-                       'titleseq.py', 'introfx.py',
+                       'titleseq.py', 'introfx.py', 'training.py',
                        # sound; wcpc.py is the PC's output only
                        'wcaudio.py', 'wcmusic.py', 'wcsfx.py',
                        'wctune.py',

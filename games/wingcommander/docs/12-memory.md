@@ -333,7 +333,10 @@ The top of `MainGame.py` has it in short.
    conversation, and `Game.mission` once the score is taken. A scene module
    must not import the flight's code or `scramble` at its top, only inside
    the function that draws with it, guarded: `launchseq` and `ejectseq` did
-   that once and paid for it (12.1).
+   that once and paid for it (12.1). `training.py` follows the same rule:
+   `Game.training` imports it only for the simulator and pops it afterwards.
+   Its selector needs one largest-frame scratch buffer, and simulator
+   flights skip the planet set and its direction array.
 3. **Every other large buffer belongs to the phase that uses it**: claimed
    when that phase starts, given back whole when it ends.
    - the title's text canvas, 14,336 bytes; without it the title shows no

@@ -41,7 +41,8 @@ are its packages.
 | Intro, title, main menu | done | |
 | Medals, promotion, transfer, endings | text pages | the scenes (C, D) |
 | Radio | four orders, the landing request, four made-up lines | nearly all of it (A) |
-| Music | done: menus, scenes and flight | the songs of missing parts (office, simulator) |
+| Training simulator | done: enemy selection, four wave missions, arcade scoring, player-death animation and songs 20-22 | session-local high scores; device RAM/rate check |
+| Music | done: menus, scenes and flight | the songs of missing parts (office) |
 | Sound effects | done for the flight: 11 of 36 | the other 25 (H) |
 | Secret Missions 2 | playable | cockpit and scenes of the captured Dralthi, its disguise (I) |
 | Real hardware | runs with sound and music on a ThumbyColor; 27 KB free before flight sky art (12.1), 19 pictures a second (11.3) | more speed; planet RAM/rate and Secret Missions on the device (11.4) |

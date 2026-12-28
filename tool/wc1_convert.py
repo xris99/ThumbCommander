@@ -105,11 +105,14 @@ FX_SECTIONS = {
 # packet 6 of each PCSHIP file): radar centre and half size, left and
 # right display rectangles - all in 320x200 coordinates.
 COCKPIT_SCANNER = [(159, 126, 14, 13), (103, 132, 14, 13),
-                   (160, 39, 14, 13), (159, 129, 14, 13)]
+                   (160, 39, 14, 13), (159, 129, 14, 13),
+                   (159, 130, 14, 13)]
 COCKPIT_LEFT_VDU = [(10, 133, 82, 198), (0, 99, 73, 165),
-                    (6, 1, 78, 66), (11, 111, 84, 176)]
+                    (6, 1, 78, 66), (11, 111, 84, 176),
+                    (48, 126, 120, 191)]
 COCKPIT_RIGHT_VDU = [(236, 133, 309, 198), (246, 97, 319, 165),
-                     (241, 1, 313, 66), (235, 111, 308, 176)]
+                     (241, 1, 313, 66), (235, 111, 308, 176),
+                     (198, 126, 270, 191)]
 
 MISSION_COUNT = 64
 NAV_BYTES = 16 * 77
@@ -442,6 +445,33 @@ class Converter:
                      % (ship_type, tables.TYPES[ship_type][1],
                         sum(f is not None for f in scaled), res, size))
 
+    def convert_training(self):
+        frames = []
+        for ship in range(9, 13):
+            name = 'SHIPTYPE.V%02d' % ship
+            if not self.has(name):
+                frames.extend([None] * 3)
+                continue
+            pk = self.packet(name)
+            decoded = shape.decode_all(pk.section(1)) if len(pk) > 1 else []
+            frames.extend((decoded + [None] * 3)[:3])
+        if not any(f is not None for f in frames):
+            self.log('  training opponents: no art installed')
+            return
+        for res in (80, 64, 48, 40, 32):
+            scaled = self.scaled_set(frames, res)
+            biggest = max((f[0].size for f in scaled if f), default=0)
+            if biggest <= MAX_SKY_PIXELS:
+                break
+        else:
+            raise ValueError('a training opponent exceeds %d bytes' %
+                             MAX_SKY_PIXELS)
+        size = gfx.write_sprite_set(self.path('opponents.wcs'), scaled, res)
+        self.total += size
+        self.save_preview('opponents', scaled)
+        self.log('  training opponents %2d frames res %d %6d bytes; largest %d pixels'
+                 % (len(scaled), res, size, biggest))
+
     def convert_missiles(self):
         frames = shape.decode_all(self.packet(MISSILE_FILE).section(0))
         scaled = self.scaled_set(frames, SHIP_RES)
@@ -489,11 +519,14 @@ class Converter:
             128x96 bytes, 8-bit palette indices, 0 = see-through
         """
         sx, sy = gfx.SCREEN_SX, gfx.SCREEN_SY
-        for ship in range(4):
+        for ship in range(5):
             name = 'PCSHIP.V0%d' % ship
             if not self.has(name):
                 continue
             pk = self.packet(name)
+            if len(pk) <= 6:
+                self.log('  cockpit %d: no geometry section, skipped' % ship)
+                continue
             frame = shape.decode_frame(pk.section(0), 0)
             canvas = np.zeros((200, 320, 4), dtype=np.float32)
             rgba = gfx.frame_to_rgba(frame, self.palette)
@@ -609,6 +642,7 @@ class Converter:
             ('bar_128_61', 'RECROOM.VGA', 0, 0, 128),
             ('brief_128_61', 'BRIEFING.VGA', 0, 0, 128),
             ('debrief_128_61', 'BRIEFING.VGA', 6, 0, 128),
+            ('trainbg_128_96', 'PCSHIP.V04', 0, 0, 200),
         ]
         for out_name, filename, section, frame_index, rows in jobs:
             if not self.has(filename):
@@ -1515,6 +1549,7 @@ class Converter:
         self.convert_ai()
         self.log('ships:')
         self.convert_ships()
+        self.convert_training()
         self.convert_missiles()
         self.log('effects:')
         self.convert_effects()

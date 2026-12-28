@@ -25,6 +25,7 @@ real ThumbyColor.
 | Sound effects of the flight | 9.4 | device |
 | Options with pages for flight, sound and buttons | `options.py` | device |
 | Planets in the sky (G) | 2.7, 4.4.2 | `wc1_check.py`: visibility, all 39 skies, frame limits and the fixed cache; device RAM and picture rate pending |
+| Training simulator: enemy selection, four wave missions, arcade score and timer, simulator cockpit, player-death animation, songs 20-22 | 4.8.1 | `wc1_check.py`: all four missions and their wave transitions; device RAM and picture rate pending |
 
 ## 11.2 Open: missing parts of the original
 
@@ -41,7 +42,7 @@ Sorted by what a player notices most, in the order proposed for the work.
 | H | Remaining sound effects | 9.4 | small |
 | I | Secret Missions 2 specials | 4.10 | medium |
 | J | More faithful flight | 4.10 | several small ones |
-| K | Saved games, training simulator | 4.10 | medium |
+| K | Saved games (eight bunks) | 4.10 | medium |
 
 **A. Radio.** Today: four orders, the landing request, and four made-up
 lines for the wingman. The original's 154 lines are on the device
@@ -109,8 +110,10 @@ Kilrathi aces with greeting and memory, the views to the sides and the
 rear, chase and missile camera, and the density of the asteroid fields.
 The difficulty has never been tuned against the original.
 
-**K. Saved games, simulator.** One saved game instead of the original's
-eight bunks; no training simulator (`src/trainsim.c`, songs 20-22).
+**K. Saved games.** One saved game instead of the original's eight bunks
+(`src/barracks.c`). The training simulator is implemented separately above;
+its high scores are session-local and it uses the current pilot's name
+instead of the DOS keyboard entry.
 
 ## 11.3 Open: speed
 

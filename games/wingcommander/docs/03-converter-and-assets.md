@@ -79,7 +79,8 @@ All little-endian. Loaders are in `wcdata.py`.
 | `con.wcs` | PLANETS.VGA 0 | sprite set, the funeral's 38 constellation particles and stars, one to four pixels each (6.2; threshold per 3.1) |
 | `planets.wcs` | PLANETS.VGA 1-11, PLANETS1.VGA 0-15 | one 27-frame sprite set of the flight's planets, suns and nebulae; frame `n` is source section `n + 1`, and frame 11 onward is `PLANETS1.VGA` section `n - 11` (2.7, 4.4.2) |
 | `ms.wcs`, `fx<NN>.wcs`, `hud.wcs` | SHIPTYPE.V29, OBJECTS.VGA, COCKPIT.VGA 0 | sprite sets |
-| `ck<N>.wc` | PCSHIP.V0N sections 0 and 6 | `'WCK1'`, view window, radar, two display rectangles (u8 each, already scaled), then 128x96 palette indices, 0 = see-through |
+| `opponents.wcs` | SHIPTYPE.V09-V12 section 1 | twelve frames, three for each simulator opponent; capped to the 640-byte tiny frame pool |
+| `ck<N>.wc` | PCSHIP.V00-V04 sections 0 and 6 | `'WCK1'`, view window, radar, two display rectangles (u8 each, already scaled), then 128x96 palette indices, 0 = see-through; `ck4.wc` is the simulator cockpit |
 | `cksc<NN>.wcs` | PCSHIP.V0N section 8 | sprite set, the fighter's canopy as seen from the flight deck and at landing (`scramble`, `landing`; 6.2) |
 | `ckint<NN>.wcs`, `ckbg<NN>.wcs`, `ckslide<NN>.wcs` | PCSHIP.V0N sections 0, 3, 5 | 128 x 96 sprite sets, the cockpit interiors of the death and ejection scenes (6.2) |
 | `font<N>.wc` | FONTS.FNT | `u8 height, u8 bytes per row, u8 width[256]`, 256 glyphs at 1 bit per pixel (MSB left); **not scaled** |
@@ -93,7 +94,7 @@ All little-endian. Loaders are in `wcdata.py`.
 | `ovl.wcs` | TALKING.VGA 11 | the overlay of a conversation (5.3) |
 | `mid<NN>.wc` | MIDGAME.V0N | `'WCG1', u8 scene, u8 nvar, u16 npri, u32 pri_off`, the primary shape table (`npri x '<IBBbb'`), then `nvar x (6 x u16 counts + 5 x u32 offsets)`; objects `'<BBiiHhh'` with **x, y in original-pixel i32** (3.1's exception), a flat `'<BBh'` instruction stream, the secondary shape and the scene packet |
 | `comm.wc`, `comm2.wc` | COMMUNIC.DAT, COMMSM2.DAT | byte copies; nothing reads them until the radio is built (chapter 7) |
-| `*_128_NN.COL.bin` | RECROOM / BRIEFING / TITLE .VGA | the engine's picture format: `u16 w, h, frames, flags`, RGB565 rows |
+| `*_128_NN.COL.bin` | RECROOM / BRIEFING / TITLE / PCSHIP .VGA | the engine's picture format: `u16 w, h, frames, flags`, RGB565 rows; `trainbg_128_96` is the simulator selector backdrop |
 | `mus.wc` | MUSIC.MID | an index and the 41 songs, as they are (8.1) |
 | `tim.wc` | WINGLDR.TIM 1 | the 79 AdLib timbres (8.2) |
 | `sfx.wc` | the records in `tool/wc1/audio.py`, from wc1-re | 36 effects of eight bytes (9.1) |
@@ -169,7 +170,7 @@ The packages are those of chapter 11.
 
 ## 3.5 Size budget
 
-Measured in the built `assets/` folder, previews excluded: **5.2 MB** for
+Measured in the built `assets/` folder, previews excluded: **5.3 MB** for
 the three campaigns.
 
 | | KB |
@@ -179,14 +180,14 @@ the three campaigns.
 | mission and campaign records | 705 |
 | conversations | 667 |
 | talking heads 196, close-up backdrops 254 | 450 |
-| cockpits and their panels | 199 |
+| cockpits and their panels | 212 |
 | songs | 207 |
 | art of the hard-coded scenes (`scr` 185, `pil` 94, `fun` 22) | 302 |
 | intro and title | 142 |
-| pictures behind menus and conversations | 112 |
+| pictures behind menus and conversations | 137 |
 | briefing room and flight deck | 97 |
 | planets, suns and nebulae (`planets.wcs`) | 7 |
-| everything else (effects, fonts, tables, radio text, timbres) | 115 |
+| everything else (effects, fonts, tables, radio text, timbres, opponent art) | 120 |
 
 What is not converted adds about half a megabyte at screen scale: the
 pictures of TITLE.VGA 5 some 220 KB, the rest of BRIEFING.VGA and

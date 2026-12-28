@@ -65,6 +65,7 @@ _BOLT_SET = {24: 'fx06.wcs', 25: 'fx08.wcs', 26: 'fx07.wcs',
              27: 'fx06.wcs'}
 # explosion0..2, spark, jump flash
 _EXPL_SET = ('fx01.wcs', 'fx02.wcs', 'fx03.wcs', 'fx09.wcs', 'fx14.wcs')
+GAME_OVER_TEXT = b'Game Over'
 
 # The pilot's hand on the flight stick: PILOTANM.VGA section 3 in
 # pil03.wcs, composited over the cockpit art the way the original draws
@@ -124,7 +125,7 @@ def tdiv(a, b):
 
 class Flight:
     def __init__(self, types, tables, fonts, pal, state, mission, opts,
-                 sfx=False, cache=None, ckbuf=None):
+                 sfx=False, cache=None, ckbuf=None, arcade=None):
         # cache and ckbuf are the two large buffers of a flight. The
         # game allocates the cache once at start-up (MainGame) and
         # hands it in; a caller that passes nothing for the cockpit
@@ -137,6 +138,9 @@ class Flight:
         self.sfx = sfx
         self.audio = None
         self.tune = None                # wctune.Tune: the flight has music
+        self.music_on = False
+        self.arcade = arcade
+        self.view_target = None
         self.rapid_fire_tag = 0
         self.afterburner_sound_deadline = 0
         self.damage_alarm = False
@@ -148,7 +152,7 @@ class Flight:
         self.passing_count = 0
         self.flyby_cooldown = 0
         self.fb = display.buffer
-        self.w = W.World(types, tables, mission, state)
+        self.w = W.World(types, tables, mission, state, arcade)
         self.brain = ai.Brain(self.w)
         self.w.launch()
         self.sets = {}
@@ -194,10 +198,11 @@ class Flight:
         self.sky = sky.Sky(self.w.o[0], FX, FY,
                            (self.vx0, self.vy0, self.vx1, self.vy1,
                             self.cx, self.cy))
-        try:
-            self.sky.load_planets(state.campaign, state.series)
-        except MemoryError:
-            self.sky.ps = None
+        if self.arcade is None:
+            try:
+                self.sky.load_planets(state.campaign, state.series)
+            except MemoryError:
+                self.sky.ps = None
         self.msg = None
         self.msg_time = 0
         self.b_combo = False
@@ -261,9 +266,15 @@ class Flight:
         audio.set_volume(self.opts.get('volume', 75))
         if music:
             audio.reserve(MUSIC_TRACKS)
-            import wctune
-            self.tune = wctune.Tune(self.w, self.brain, audio)
-            del wctune
+            if self.arcade is not None:
+                if not audio.play_music(20, True):
+                    raise OSError('no simulator music')
+                self.music_on = True
+            else:
+                import wctune
+                self.tune = wctune.Tune(self.w, self.brain, audio)
+                del wctune
+                self.music_on = True
         if not audio._start_output():
             raise audio._output_error
         collect()
@@ -279,6 +290,7 @@ class Flight:
     def _close_audio(self):
         audio = self.audio
         self.audio = self.tune = None
+        self.music_on = False
         try:
             if audio is not None:
                 audio.close()
@@ -290,6 +302,21 @@ class Flight:
         for name in ('wctune', 'wcsfx', 'wcmusic', 'wcaudio'):
             sys.modules.pop(name, None)
         collect()
+
+    def _service_arcade_music(self):
+        a = self.arcade
+        if a is None or self.audio is None or not self.music_on:
+            return
+        if a.music_request >= 0:
+            number = a.music_request
+            a.music_request = -1
+            if not self.audio.play_music(number, False):
+                self.audio.play_music(20, True)
+            else:
+                a.music_one_shot = True
+        elif a.music_one_shot and self.audio.music_finished():
+            a.music_one_shot = False
+            self.audio.play_music(20, True)
 
     def _play_sound(self, event):
         if not self.sfx:
@@ -410,7 +437,7 @@ class Flight:
     def load_cockpit(self):
         self.cockpit = None
         self.ck = None
-        ship = self.w.o[0].typ
+        ship = 4 if self.arcade is not None else self.w.o[0].typ
         self.hand_clip = HAND_CLIP[ship if ship < len(HAND_CLIP)
                                    else len(HAND_CLIP) - 1]
         name = 'ck%d.wc' % ship
@@ -620,7 +647,7 @@ class Flight:
         G.fill_rows(fb, self.vy0, self.vy1, 0)
         # stars, then the dust; ships are drawn over both
         sk = self.sky
-        p = w.o[0]
+        p = self.view_target if self.view_target is not None else w.o[0]
         sk.draw_planets(fb, self.pal, self.cache, self.cam)
         sk.draw(fb, display, self.cam, self.ex, self.ey, self.ez, p, True)
         sk.draw(fb, display, self.cam, self.ex, self.ey, self.ez, p, False)
@@ -629,7 +656,8 @@ class Flight:
         del order[:]
         o = w.o
         ex = self.ex; ez = self.ez; ey = self.ey
-        for i in range(1, W.NOBJ):
+        first = 0 if self.view_target is not None else 1
+        for i in range(first, W.NOBJ):
             ob = o[i]
             if ob.cls != W.C_NULL:
                 d = abs(ob.x - ex) + abs(ob.y - ey) + abs(ob.z - ez)
@@ -641,6 +669,155 @@ class Flight:
         while k >= 0:
             self.draw_object(o[order[k][1]])
             k -= 1
+
+    def _game_over_turn(self):
+        w = self.w
+        w.tick += 1
+        for i in range(W.NOBJ):
+            ob = w.o[i]
+            c = ob.cls
+            if c == W.C_EXPLOSION:
+                if not W.animate(ob):
+                    w.remove(ob)
+            elif c == W.C_DEBRIS:
+                ob.counter -= 1
+                if ob.counter < 0:
+                    w.remove(ob)
+            elif c >= W.C_SHIP and ob.special == W.SM_DYING:
+                if ob.counter > 0:
+                    ob.counter -= 1
+                    if ob.counter == 0:
+                        w.wreckage(ob)
+            if ob.cls != W.C_NULL or i == 0:
+                ob.x += ob.vx
+                ob.y += ob.vy
+                ob.z += ob.vz
+
+    def _game_over_camera(self, initial=False):
+        p = self.view_target
+        m = p.m
+        M.copy(m, self.cam)
+        distance = 300 if initial else 700
+        x = p.x - ((m[6] * distance) >> 6)
+        y = p.y - ((m[7] * distance) >> 6)
+        z = p.z - ((m[8] * distance) >> 6)
+        if initial:
+            self.ex = x
+            self.ey = y
+            self.ez = z
+        else:
+            self.ex += (x - self.ex) // 25
+            self.ey += (y - self.ey) // 25
+            self.ez += (z - self.ez) // 25
+
+    def _draw_scaled_sprite(self, sset, frame, scale, x, y):
+        slot = self.cache.get(sset, frame)
+        if slot < 0:
+            return
+        cache = self.cache
+        res = cache.res[slot]
+        s16 = scale << 8
+        cap = (32 * 64 << 16) // res
+        if s16 > cap:
+            s16 = cap
+        cw = cache.w[slot]
+        ch = cache.h[slot]
+        hx = cache.hx[slot]
+        hy = cache.hy[slot]
+        rad = ((M.mag(max(hx, cw - hx), max(hy, ch - hy), 0) * s16) >> 16) + 2
+        x0 = max(self.vx0, x - rad)
+        x1 = min(self.vx1, x + rad + 1)
+        y0 = max(self.vy0, y - rad)
+        y1 = min(self.vy1, y + rad + 1)
+        if x0 >= x1 or y0 >= y1:
+            return
+        inv = (1 << 24) // (s16 >> 8)
+        p = self.p
+        p[0] = x; p[1] = y
+        p[2] = (hx << 16) + 0x8000; p[3] = (hy << 16) + 0x8000
+        p[4] = inv; p[5] = 0; p[6] = 0; p[7] = inv
+        p[8] = x0; p[9] = y0; p[10] = x1; p[11] = y1
+        G.blit_rs(self.fb, self.pal, cache.buf[slot], cw, ch, p)
+
+    def _game_over_advance(self, ch, font, widths, scale):
+        if ch == 32:
+            return ((6 * scale) >> 8) * 2 // 5
+        frame = ch - 65
+        if widths is not None and 0 <= frame < len(widths):
+            return (((widths[frame] + 2) * scale) >> 8) * 2 // 5
+        off, w, h, hx, hy = unpack_from('<IBBbb', font.table, frame * 8)
+        return ((w + 2) * scale) >> 8
+
+    def _draw_game_over_text(self, font, widths, distance):
+        if not font:
+            ui.text.centre(self.fb, GAME_OVER_TEXT, self.cy, WHITE)
+            return
+        scale = 0xc800 // distance
+        if scale < 1:
+            scale = 1
+        width = 0
+        for ch in GAME_OVER_TEXT:
+            width += self._game_over_advance(ch, font, widths, scale)
+        x = 64 - width // 2
+        y = self.cy - (((scale * 16) >> 9) * 14 // 25)
+        for ch in GAME_OVER_TEXT:
+            if ch != 32:
+                self._draw_scaled_sprite(font, ch - 65, scale, x, y)
+            x += self._game_over_advance(ch, font, widths, scale)
+
+    def game_over(self, frames=80):
+        if self.arcade is None:
+            return False
+        w = self.w
+        p = w.o[0]
+        explosion = w.spawn_explosion(p, W.OT_EXPLOSION1, p.scale)
+        if explosion is None:
+            return False
+        p.special = W.SM_DYING
+        p.counter = 8
+        self.view_target = p
+        self.vx0 = 0; self.vy0 = 0; self.vx1 = 128; self.vy1 = 112
+        self.cx = 64; self.cy = 56
+        sk = self.sky
+        sk.vx0 = 0; sk.vy0 = 0; sk.vx1 = 128; sk.vy1 = 112
+        sk.cx = 64; sk.cy = 56
+        display.fill(0)
+        self._game_over_camera(True)
+        self.bk = 0
+        self.fr = 256
+        if self.audio is not None and self.music_on:
+            self.arcade.music_request = -1
+            self.arcade.music_one_shot = False
+            if self.audio.play_music(22, False):
+                self.arcade.game_over_music = True
+        font = self.sset('ti1.wcs')
+        widths = D.load('ti1wd.wc') if D.exists('ti1wd.wc') else None
+        if font:
+            for ch in GAME_OVER_TEXT:
+                if ch != 32:
+                    self.cache.get(font, ch - 65)
+        ui.wait_release()
+        distance = 700
+        frame = 0
+        while frame < frames:
+            self._game_over_turn()
+            self._game_over_camera()
+            self.draw_space()
+            if frame > 20:
+                self._draw_game_over_text(font, widths, distance)
+            display.poll()
+            if (buttonA.justPressed() or buttonB.justPressed() or
+                    buttonU.justPressed() or buttonD.justPressed() or
+                    buttonL.justPressed() or buttonR.justPressed() or
+                    buttonLB.justPressed() or buttonRB.justPressed() or
+                    buttonMENU.justPressed()):
+                break
+            display.cinematic_slam()
+            if distance > 100:
+                distance -= 10
+            frame += 1
+        ui.wait_release()
+        return True
 
     # --- instruments -----------------------------------------------------------
     def bar(self, x, y, w, h, val, full, col):
@@ -784,7 +961,7 @@ class Flight:
         # top bar: radio and status messages
         if self.cockpit is not None:
             display.drawFilledRectangle(0, 0, 128, PIC_Y, 0)
-        if self.msg is None and w.messages:
+        if self.arcade is None and self.msg is None and w.messages:
             self.msg = w.messages.pop(0)
             self.msg_time = 25              # turns
             self.msg_lines = font.wrap(self.msg[0], 126)[:2]
@@ -797,12 +974,27 @@ class Flight:
                 self.msg_time -= 1
             if self.msg_time <= 0:
                 self.msg = None
-        elif w.dest < len(w.mis.objectives):
+        elif self.arcade is None and w.dest < len(w.mis.objectives):
             ob = w.mis.objectives[w.dest]
             x, y, z = w.objective_pos(w.dest)
             d = M.mag((x - p.x) >> 8, (y - p.y) >> 8, (z - p.z) >> 8)
             font.draw(fb, ob[2][:30], 1, 1, DGREY)
             font.draw(fb, num(d // 10) + b' klicks', 1, 8, DGREY)
+        if self.arcade is not None:
+            self.draw_arcade()
+
+    def draw_arcade(self):
+        a = self.arcade
+        if a is None:
+            return
+        fb = self.fb
+        display.drawFilledRectangle(0, 0, 128, PIC_Y, 0)
+        self.font.draw(fb, a.score_line, 1, 1, YELLOW)
+        self.font.draw(fb, a.time_line, 1, 8, GREEN)
+        if a.countdown:
+            line = a.mission_line if self.w.wave == -1 else a.wave_line
+            ui.small.centre(fb, line, 48, WHITE)
+            ui.small.centre(fb, a.bonus_line, 58, YELLOW)
 
     def draw_status(self, ob, x, y, w):
         """Shield and armour gauges of a ship in a w x 24 box."""
@@ -936,6 +1128,8 @@ class Flight:
         p.target = best
 
     def do_autopilot(self):
+        if self.arcade is not None:
+            return
         w = self.w
         why = w.autopilot_ok()
         if why == 1:
@@ -1112,7 +1306,7 @@ class Flight:
             w.celerate(p, 0x100)
         elif brake:
             w.celerate(p, -0x100)
-        if w.result == 0 and keys.wanted(keys.EJECT):
+        if self.arcade is None and w.result == 0 and keys.wanted(keys.EJECT):
             # EJECT by button, straight out as ThumbCommander's EJECT
             # key does; the flight computer's EJECT keeps its confirm
             # (pause() below).
@@ -1159,6 +1353,15 @@ class Flight:
             self.turned = True
             self.controls()
             w.update()
+            if self.arcade is not None and w.result == 0:
+                event = self.arcade.turn()
+                if event == 4:
+                    w.result = W.R_DEAD
+                elif event == 1:
+                    if w.wave == -1:
+                        w.result = W.R_LANDED
+                    else:
+                        self.arcade.wave += 1
             self._service_flight_sounds()
             self.sky.turn(w.o[0])
             if w.tick % 8 == 0:
@@ -1177,6 +1380,8 @@ class Flight:
         else:
             self.turned = False
             late += ms                  # time since the last turn was due
+        if self.arcade is not None:
+            self._service_arcade_music()
         self.set_view(min(256, late * 256 // ms) if PACE else 256)
         self.draw()
         self.pictures += 1
@@ -1190,8 +1395,32 @@ class Flight:
         return self.pictures * 10000 // ms, self.w.tick * 10000 // ms
 
     # --- pause menu ------------------------------------------------------------------
+    def training_pause(self):
+        sel = 0
+        while True:
+            self.draw()
+            sel = ui.menu(b'TRAINING SIMULATOR', [
+                b'Resume',
+                b'Cockpit: on' if self.opts.get('cockpit', 1)
+                else b'Cockpit: off',
+                b'Music: on' if self.music_on else b'Music: off',
+                b'End simulator'], sel, True)
+            if sel <= 0:
+                return 0
+            if sel == 1:
+                self.opts['cockpit'] = 0 if self.opts.get('cockpit', 1) else 1
+                self.load_cockpit()
+            elif sel == 2:
+                self.toggle_music()
+            elif sel == 3:
+                self.draw()
+                if ui.menu(b'END SIMULATOR?', [b'No', b'Yes'], 0, True) == 1:
+                    return W.R_ABORT
+
     def pause(self):
         """In-flight computer. Returns a flight result (0 = keep flying)."""
+        if self.arcade is not None:
+            return self.training_pause()
         w = self.w
         p = w.o[0]
         sel = 0
@@ -1202,7 +1431,7 @@ class Flight:
                 b'Guns', b'Missiles',
                 b'Cockpit: on' if self.opts.get('cockpit', 1)
                 else b'Cockpit: off',
-                b'Music: on' if self.tune is not None else b'Music: off',
+                b'Music: on' if self.music_on else b'Music: off',
                 b'Eject', b'Abort mission'], sel, True)
             if sel <= 0:
                 return 0
@@ -1236,10 +1465,10 @@ class Flight:
     def toggle_music(self):
         """The option 'flight music', from within the flight. The player
         is built anew, with or without the music's code and buffers."""
-        self.opts['music'] = 0 if self.tune is not None else 1
+        self.opts['music'] = 0 if self.music_on else 1
         self._close_audio()
         self.open_audio()
-        if self.opts['music'] and self.tune is None:
+        if self.opts['music'] and not self.music_on:
             if self.sfx:
                 ui.message(b'MUSIC', b'Not enough memory for the music.')
             else:

@@ -76,7 +76,7 @@ Read from your game files by the converter and used unchanged:
   the scenes around a flight: hangar, launch, landing, death, ejection,
   funeral;
 - all 41 songs and the instruments of the AdLib sound card;
-- ship, missile, explosion and asteroid art in all 37 views, the four
+- ship, missile, explosion and asteroid art in all 37 views, the five
   cockpits with their radar and display positions, the fonts and the
   palette;
 - the planets, suns and nebulae of every star system (`PLANETS.VGA` and
@@ -118,8 +118,9 @@ of `world.py` and `ai.py` for the mapping):
   request and a few made-up lines), the wait for a missile lock, the
   scenes for medals, the colonel's office and the endings (text pages
   instead), the bar and the barracks as rooms, views to the side and the
-  rear, the training simulator, and more than one
-  saved game.
+  rear, and more than one saved game. The Rec Room's training simulator
+  uses session-local high scores and the current pilot's name instead of
+  the DOS keyboard entry.
 - Simplified: escort, defend and strike missions of the other ships,
   capital ships (they fire, but only hold their course), Kilrathi aces (no
   taunts, not tracked between missions), some of the damage to your own
@@ -139,6 +140,7 @@ ai.py         pilot intelligence and manoeuvre scripts
 flight.py     cockpit, 3-D view, controls, flight computer
 sky.py        space dust, stars, planets, suns and nebulae of a flight
 campaign.py   series tree, scoring, promotions, saved game
+training.py   enemy selection, arcade waves, scoring and high scores
 
 talk.py       conversation director, talking heads, branch tests
 roomseq.py    briefing room and flight deck with the pilots in them

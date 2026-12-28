@@ -328,7 +328,7 @@ becomes 1; the flight code reads that flag.
 | 17 | 30 | loop, exits | cruising: strike |
 | 18 | 31 | loop, exits | cruising: escort |
 | 19 | 25 | once | Origin FX logo (DOS only; `src/port/game/dos_intro.c`) |
-| 20 | 40 | loop | training simulator (20-22: not in the port) |
+| 20 | 40 | loop | training simulator |
 | 21 | 2 | once | simulator: next wave |
 | 22 | 2 | once | simulator: game over |
 | 23 | 165 | loop, exits, branch | title sequence; "The End" |
@@ -358,7 +358,8 @@ hangar 27, launch/fly-off 28, landing 29, bar/kill board 30, ejection
 barracks/service record 35, medal pages 38/39/40 and ending pages 33/34/23.
 Options keeps the current scene's track. The colonel's office (track 36)
 does not exist in the port yet. A missing scene-art file does not suppress
-the requested music. The flight has its own player for tracks 0-18 (8.7).
+the requested music. The flight has its own player for tracks 0-18 and the
+simulator's tracks 20-22 (8.7).
 
 On the PC the same driver and chip give mono 16-bit PCM at 15,625 Hz to
 pygame (`wcpc.py`), on the ThumbyColor core 1 sets the speaker's PWM
@@ -370,8 +371,10 @@ than 70 % of the full score (`DeBriefing`, `src/cmpgn.c`).
 ## 8.7 Music in flight
 
 Two functions in `src/music.c` do everything; both are small enough
-to port line by line. Flight music is active from launch to landing
-(`nInFlightMusicActive`), not in the simulator.
+to port line by line. Ordinary flight music is active from launch to
+landing (`nInFlightMusicActive`). The simulator uses its own policy:
+track 20 loops, track 21 plays immediately for a new wave, and track 22
+plays game over.
 
 ### The steady state: `gametrack()` -> `changetrack()`
 
@@ -458,7 +461,10 @@ with and without music.
 
 `MusicPlayer.queue_music` is the queue of 8.5 with room for one song. The
 change itself happens in the sequencer, at the very tick at which the old
-song ends.
+song ends. Simulator flights bypass `wctune`: `Flight` starts track 20,
+requests track 21 immediately from `Arcade.begin_wave`, resumes track 20
+when that one-shot ends, and `training.py` requests track 22 after a lost
+run.
 
 Music and effects share the nine voices of one chip, as on the original's
 sound card (wc1-re gives each a chip of its own). An effect takes a free

@@ -419,7 +419,7 @@ class Game:
     def _drop_scenes(self):
         for m in ('world', 'wcmath', 'sky', 'scramble', 'launchseq',
                   'ejectseq', 'introfx', 'funeralseq', 'deathseq',
-                  'scene'):
+                  'scene', 'training'):
             sys.modules.pop(m, None)
         CACHE.reset()
         collect()
@@ -618,13 +618,31 @@ class Game:
     def rec_room(self, mis):
         self._play_music(30)
         items, talks = self.bar_menu(mis)
+        items.append(b'Training simulator')
+        talks.append(-1)
         k = 0
         while True:
             k = ui.menu(b'REC ROOM', items, k,
                         pic='recroom_128_96.COL.bin')
             if k < 0:
                 return
-            self.talk(b'REC ROOM', mis, talks[k], 'bar_128_61.COL.bin')
+            if talks[k] < 0:
+                self.training()
+            else:
+                self.talk(b'REC ROOM', mis, talks[k], 'bar_128_61.COL.bin')
+
+    def training(self):
+        training = None
+        try:
+            import training
+            training.run(self)
+        finally:
+            if training is not None:
+                del training
+            sys.modules.pop('training', None)
+            sys.modules.pop('world', None)
+            sys.modules.pop('wcmath', None)
+            collect()
 
     def kill_board(self):
         self._play_music(30)
@@ -884,7 +902,7 @@ class Game:
             y += 7
         ui.wait_key()
 
-    def fly(self, mis):
+    def fly(self, mis, arcade=None):
         # Release the menus' player before claiming the flight's larger
         # buffers. The flight loads its own, for effects and music.
         self._stop_music()
@@ -926,7 +944,7 @@ class Game:
         fl = flight.Flight(self.T, self.ai, (ui.small, ui.text), self.pal,
                            self.st, mis, self.opts,
                            self.sfx and self.opts.get('sound', 1),
-                           CACHE, cockpit)
+                           CACHE, cockpit, arcade)
         del cockpit                 # the flight holds it now
         mem('flight')
         fl.open_audio()
@@ -949,18 +967,23 @@ class Game:
                   ' sound %d music %d' % (
                       pr // 10, pr % 10, tr // 10, tr % 10, fl.slow,
                       fl.worst, 1 if fl.sfx else 0,
-                      0 if fl.tune is None else 1))
+                      1 if fl.music_on else 0))
+            if arcade is not None and result != W.R_LANDED:
+                try:
+                    fl.game_over()
+                except (MemoryError, OSError):
+                    pass
         finally:
             # A frame error must not leave the PC mixer thread or the
             # effects module alive while the exception unwinds.
             fl.close()
             display.setFPS(20)
-        if result == W.R_DEAD:
+        if arcade is None and result == W.R_DEAD:
             for i in range(24):
                 G.fill_rows(display.buffer, 0, 128,
                             0xFFFF if i < 4 else (0xF800 if i < 10 else 0))
                 display.update()
-        elif result == W.R_LANDED:
+        elif arcade is None and result == W.R_LANDED:
             for i in range(10):
                 G.dim_rows(display.buffer, 0, 128)
                 display.update()

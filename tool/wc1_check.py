@@ -617,6 +617,122 @@ def check_planets(D, T, A, fonts, pal, campaign, flight, M):
     return None
 
 
+def check_training(D, T, A, fonts, pal, campaign, flight, training, W):
+    try:
+        arcade = training.Arcade(0)
+        arcade.begin_wave(2)
+        if arcade.bonus != 5800 or arcade.countdown != 5:
+            return 'arcade bonus or countdown is wrong'
+        event = 0
+        for _ in range(5):
+            event = arcade.turn()
+        if event != 1 or arcade.score != arcade.bonus:
+            return 'arcade bonus was not awarded'
+        arcade.time = 6
+        arcade.countdown = 0
+        if arcade.turn() != 4 or arcade.time != 0:
+            return 'arcade timer did not expire'
+        state = campaign.State(A)
+        scores = training.HighScores(A, state)
+        if scores.name(8) != state.callsign.encode():
+            return 'arcade high score uses the wrong pilot name'
+        if scores.insert(8, 13000) != 0 or scores.entries[0][1] != 13000:
+            return 'arcade high score was not sorted'
+        cockpit = D.load('ck4.wc')
+        if len(cockpit) != D.CK_SIZE:
+            return 'simulator cockpit has the wrong size'
+        picture = D.load('trainbg_128_96.COL.bin')
+        if len(picture) != 8 + 128 * 96 * 2 or \
+                int.from_bytes(picture[:2], 'little') != 128 or \
+                int.from_bytes(picture[2:4], 'little') != 96:
+            return 'training backdrop has the wrong header'
+        if D.SpriteSet('opponents.wcs').n != 12:
+            return 'training opponent set does not have 12 frames'
+        for mission in range(4):
+            state = campaign.State(A)
+            state.campaign = 0
+            state.series = 0
+            arcade = training.Arcade(mission)
+            fl = flight.Flight(T, A, fonts, pal, state,
+                               D.Mission(0, 0, mission),
+                               {'cockpit': 1}, arcade=arcade)
+            try:
+                w = fl.w
+                if fl.ck != cockpit[4:20]:
+                    return 'simulator did not select ck4'
+                if fl.sky.ps is not None:
+                    return 'simulator loaded campaign planets'
+                if w.o[0].typ != 0:
+                    return 'simulator changed the player ship'
+                before = arcade.score
+                w.affect_mission_score(0, 1, -1)
+                if arcade.score != before + 70 or \
+                        not arcade.score_line.endswith(b'0'):
+                    return 'simulator kill scoring is wrong'
+                for ob in w.o[1:W.NSHIP]:
+                    if ob.cls >= W.C_SHIP and ob.side == W.SIDE_KILRATHI and \
+                            ob.typ != mission + 9:
+                        return 'simulator spawned the wrong opponent'
+                fl.draw()
+                for _ in range(4):
+                    for ob in w.o[1:W.NSHIP]:
+                        if ob.cls >= W.C_SHIP and \
+                                ob.side == W.SIDE_KILRATHI:
+                            w.remove(ob)
+                    w.set_up_next_wave()
+                    while arcade.countdown:
+                        event = arcade.turn()
+                        if event == 1:
+                            if w.wave == -1:
+                                w.result = W.R_LANDED
+                            else:
+                                arcade.wave += 1
+                    if w.result:
+                        break
+                if w.result != W.R_LANDED:
+                    return 'simulator mission %d did not land' % mission
+                if state.missions or state.series != 0:
+                    return 'simulator changed campaign progress'
+            finally:
+                fl.close()
+                del fl
+        state = campaign.State(A)
+        state.campaign = 0
+        state.series = 0
+        arcade = training.Arcade(0)
+        fl = flight.Flight(T, A, fonts, pal, state,
+                           D.Mission(0, 0, 0), {'cockpit': 1}, arcade=arcade)
+        try:
+            from thumby_engine.platform import display
+            fl.w.explode(1, 0)
+            calls = []
+            original = fl._draw_game_over_text
+
+            def record_text(*args):
+                calls.append(args)
+                return original(*args)
+
+            fl._draw_game_over_text = record_text
+            slam = display.cinematic_slam
+            poll = display.poll
+            display.cinematic_slam = lambda: None
+            display.poll = lambda: None
+            try:
+                ok = fl.game_over(22)
+            finally:
+                display.cinematic_slam = slam
+                display.poll = poll
+            if not ok or fl.w.tick != 22 or \
+                    fl.w.o[0].cls != W.C_NULL or len(calls) != 1:
+                return 'simulator death animation did not run'
+        finally:
+            fl.close()
+            del fl
+        return None
+    except Exception as exc:
+        return '%s: %s' % (type(exc).__name__, exc)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--campaign', type=int, default=-1)
@@ -635,6 +751,7 @@ def main():
 
     import campaign
     import flight
+    import training
     import ui
     import wcdata as D
     import wcmath as M
@@ -731,6 +848,10 @@ def main():
                     traceback.print_exc()
     err = check_planets(D, T, A, fonts, pal, campaign, flight, M)
     print('planets, suns and nebulae:', err or 'ok')
+    if err:
+        failed += 1
+    err = check_training(D, T, A, fonts, pal, campaign, flight, training, W)
+    print('training simulator:', err or 'ok')
     if err:
         failed += 1
     share = check_headings(M, T)

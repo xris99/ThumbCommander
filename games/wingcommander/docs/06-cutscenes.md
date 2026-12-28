@@ -290,6 +290,7 @@ plays, the sound effects of none (11.2 H).
 | Launch tube | `ShowCarrierLaunchSequence` | SCRAMBLE.VGA 4, 8 | 28 | 11, 18, 19 | `launchseq.py` |
 | Landing; deck crew comments on the damage | `landing(damageLevel)` | SCRAMBLE.VGA 1, 3-6, 9, PCSHIP 8 | 29 | 17, 15 | `scramble.py` |
 | Death in the cockpit | `death_sequence` (`src/screens.c`) | PILOTANM.VGA 0, PCSHIP 3 | 32 | 4 | `deathseq.py` |
+| Simulator game over | `ShowGameOverScreen` (`src/screens.c`) | explosion art, TITLE.VGA 1 | 22 | | `flight.py:Flight.game_over` |
 | Ejection, drifting in space | `ejection_sequence`, `stranded_sequence` (`src/eject.c`) | PILOTANM.VGA 1, 2, PCSHIP 0, 3, 5 | 31 | 33, 34 | `ejectseq.py` |
 | Funeral (player or wingman) | `funeral_sequence`, `funeral_player`, `funeral_wingman` | BRIEFING.VGA 9 | 32 | 29, 31, 36 | `funeralseq.py` |
 | Medal ceremony | `AwardCampaignMedal` and the shot functions | BRIEFING.VGA 8, 10 | 38-40 | | text page (C) |
