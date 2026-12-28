@@ -32,20 +32,25 @@ are its packages.
 | Area | State | Open |
 |------|-------|------|
 | Missions, campaign tree, scoring, promotions | done, all 3 campaigns | playing one through to its ending (11.4) |
-| Flight model, weapons, damage, pilot AI, manoeuvres | done | what 4.10 lists as simplified (B, E, J) |
+| Flight model, weapons, damage, pilot AI, manoeuvres | done; damage reporting is intentional | what 4.10 lists as simplified (B, J) |
 | 3-D view, cockpits, radar, displays, planets in the sky | done | other views (J) |
 | Autopilot, escorts, ambushes, asteroid and mine fields | done | the picture of the journey (J) |
-| Briefing, debriefing, bar conversations | done: talking heads, briefing room and flight deck, lines that go on by themselves, all branch tests | the bar as a room (F) |
+| Briefing, debriefing, bar conversations | done: talking heads, briefing room and flight deck, lines that go on by themselves, all branch tests; bar and barracks menus by design | |
 | "Meanwhile..." scenes between series | done | |
 | Scenes around a flight | done: hangar, deck, launch, fly-off, landing, death, ejection, stranded, funeral | their sound effects (H) |
 | Intro, title, main menu | done | |
-| Medals, promotion, transfer, endings | text pages | the scenes (C, D) |
+| Medals, promotion, transfer | done differently on purpose: text pages and medal music; office text without scene or track 36 | |
+| Endings | text pages | the scenes (D) |
 | Radio | four orders, the landing request, four made-up lines | nearly all of it (A) |
-| Training simulator | done: enemy selection, four wave missions, arcade scoring, player-death animation and songs 20-22 | session-local high scores; device RAM/rate check |
-| Music | done: menus, scenes and flight | the songs of missing parts (office) |
-| Sound effects | done for the flight: 11 of 36 | the other 25 (H) |
+| Asteroid fields | done: mission density, activation and exit cleanup | remaining movement simplifications (J) |
+| Training simulator | done: enemy selection, four wave missions, arcade scoring, player-death animation, songs 20-22 and persistent MAVERIK high score in `wc_save.json` | |
+| Music | done: menus, scenes and flight | |
+| Sound effects | done for the flight: 11 of 36; malfunction effects intentionally unused | remaining effects (H) |
 | Secret Missions 2 | playable | cockpit and scenes of the captured Dralthi, its disguise (I) |
-| Real hardware | runs with sound and music on a ThumbyColor; 27 KB free before flight sky art (12.1), 19 pictures a second (11.3) | more speed; planet RAM/rate and Secret Missions on the device (11.4) |
+| Real hardware | runs with sound and music on a ThumbyColor; 27 KB free before flight sky art (12.1), 19 pictures a second (11.3) | more speed; Secret Missions on the device (11.4) |
+
+The intentional differences are listed in chapter 11.1 and are not open
+work.
 
 ## How sure each statement is
 

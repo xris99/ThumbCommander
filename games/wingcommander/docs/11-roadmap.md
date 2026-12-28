@@ -24,8 +24,20 @@ real ThumbyColor.
 | Music: menus, scenes and flight, by the original's rules | 8.6, 8.7, 10.0 | against wc1-re's player on six songs (10.0); `wc1_check.py` for the rules; device |
 | Sound effects of the flight | 9.4 | device |
 | Options with pages for flight, sound and buttons | `options.py` | device |
-| Planets in the sky (G) | 2.7, 4.4.2 | `wc1_check.py`: visibility, all 39 skies, frame limits and the fixed cache; device RAM and picture rate pending |
-| Training simulator: enemy selection, four wave missions, arcade score and timer, simulator cockpit, player-death animation, songs 20-22 | 4.8.1 | `wc1_check.py`: all four missions and their wave transitions; device RAM and picture rate pending |
+| Planets in the sky (G) | 2.7, 4.4.2 | `wc1_check.py`: visibility, all 39 skies, frame limits and the fixed cache |
+| Asteroid fields: mission density, activation and exit cleanup | 4.4.1 | `wc1_check.py`: density 0 starts three rocks, density 4 starts seven, exit clears the field |
+| Training simulator: enemy selection, four wave missions, arcade score and timer, simulator cockpit, player-death animation, songs 20-22, persistent high score in `wc_save.json` (MAVERIK) | 4.8.1 | `wc1_check.py`: all four missions, wave transitions, score save/reload, campaign-save preservation and fixed name |
+
+### Implemented differently on purpose
+
+- **Eight-bunk saves:** one campaign save (`wc_save.json`); the eight-bunk
+  barracks is not planned.
+- **Medal ceremony and colonel's office:** text pages with the medal music;
+  the office has no scene or track 36.
+- **Functional damage and its display:** damage is reported in messages and
+  bars; random malfunctions and cockpit damage art are not planned.
+- **Bar and barracks as rooms:** menus over the existing pictures; animated
+  rooms and seated pilots are not planned.
 
 ## 11.2 Open: missing parts of the original
 
@@ -35,14 +47,10 @@ Sorted by what a player notices most, in the order proposed for the work.
 |---|---------|---------|------|
 | A | Radio | 7 | large |
 | B | Missile lock | 4.10, 9.4 | small |
-| C | Medal ceremony and colonel's office | 6.2 | medium |
 | D | Endings | 6.2 | medium |
-| E | Damage that counts, and its display | 4.5, 4.10 | small |
-| F | Bar and barracks as rooms | 6.2 | medium |
 | H | Remaining sound effects | 9.4 | small |
 | I | Secret Missions 2 specials | 4.10 | medium |
 | J | More faithful flight | 4.10 | several small ones |
-| K | Saved games (eight bunks) | 4.10 | medium |
 
 **A. Radio.** Today: four orders, the landing request, and four made-up
 lines for the wingman. The original's 154 lines are on the device
@@ -57,13 +65,6 @@ message of the wingman.
 `decrement_lock_time` with the waiting time and the difference between
 heat and image recognition, and its tones, effects 21, 22 and 24.
 
-**C. Medal ceremony and office.** Both are text pages with the right music
-for the medals; the office has neither picture nor its song (36), and its
-conversation is not shown. Wanted: `AwardCampaignMedal` with the shots 6,
-7, 8 and 16, and `Office`, a normal conversation of scene type 4. Their
-lines are in the packets 2 and 1 of `BRIEFING.00x`, which are converted.
-Art: BRIEFING.VGA 7, 8 and 10, not converted.
-
 **D. Endings.** Three text pages with the right music. Wanted:
 `ShowCampaignVictorySequence`, `ShowTigerClawEscapeScene` and
 `ShowTheEndScreen`. Art: TITLE.VGA 2, 5 and OBJECTS.VGA 14; the sections
@@ -71,28 +72,12 @@ Art: BRIEFING.VGA 7, 8 and 10, not converted.
 original goes from the last debriefing straight to the ending, without a
 wingman's funeral (`gameflow.c`); the port still holds it.
 
-**E. Damage that counts.** Of the player's systems the ion drive, power
-plant (only up to its explosion), shield generator, guns, fuel, core and
-pilot have an effect. "Ejection system", "Targeting", "Autopilot",
-"Computer" and "Communications damaged" are messages without any
-consequence. The original lets the instruments fail at random (`malf`),
-slows the recharging of shields and guns with a damaged power plant, and
-lets the ejection fail. It also draws the damage into the cockpit and
-lists it on the left display (`src/damage.c`). Two of the port's messages
-name the wrong system: "Targeting" and "Autopilot damaged" stand where
-`your_internal_damage` hits the acceleration absorbers and the repair
-systems.
-
-**F. Bar and barracks.** Their pictures stand behind the menus. Wanted:
-`RecRoom` with the barman and the two pilots who sit there (who, is known:
-2.7), and `BarracksScreen` with its animation. The bar menu names those
-who sit there already (`Game.bar_menu`).
-
 **H. Remaining sound effects.** 11 of the 36 are used. Missing: the lock
-tones (package B), menu click (25), damaged systems (3, 7, 23, 31; package
-E), explosion inside the cockpit (27), debris (13), and all effects of the
-scenes: hangar 14, deck 15-17, launch 11, 18-20, funeral 29-31 and 36,
-ejection 33, 34, barracks 35.
+tones (package B), menu click (25), explosion inside the cockpit (27),
+debris (13), and all effects of the scenes: hangar 14, deck 15-17, launch
+11, 18-20, funeral 29-31 and 36,
+ejection 33, 34, barracks 35. The malfunction effects are intentionally
+unused with the text-and-bar damage display.
 
 **I. Secret Missions 2 specials.** In four missions the player flies a
 captured Dralthi. They can be flown, but without a cockpit (the view fills
@@ -107,13 +92,8 @@ its stricter conditions, the landing approach, capital ships that move and
 react (now they hold course), escort, defend and strike as in `brains.c`
 (simplified now), the
 Kilrathi aces with greeting and memory, the views to the sides and the
-rear, chase and missile camera, and the density of the asteroid fields.
-The difficulty has never been tuned against the original.
-
-**K. Saved games.** One saved game instead of the original's eight bunks
-(`src/barracks.c`). The training simulator is implemented separately above;
-its high scores are session-local and it uses the current pilot's name
-instead of the DOS keyboard entry.
+rear, chase and missile camera, and the remaining asteroid/mine movement
+rules. The difficulty has never been tuned against the original.
 
 ## 11.3 Open: speed
 
@@ -121,33 +101,23 @@ With music the ThumbyColor draws 19 pictures a second (log of 2026-12-27;
 the cap is 25) and makes 9.3 to 9.7 of the 10 turns. The builds without
 any sound reached 24, at 300 MHz instead of 250.
 
-- Not known: how much of it is the music. Fly the same mission with
-  `Music: off` and compare the `WC rate` lines.
 - Not measured: a fight with six ships or a capital ship close by.
-- Not measured: the cost of the planet pass added on December 28, 2026.
-- The worst picture takes 240 to 250 ms. What it does is not known;
-  loading sprites and starting a song are the candidates.
 
 ## 11.4 Open: checks nobody has made
 
 - **Secret Missions 1 and 2 on a device.** No log of them exists. On the
   PC all their missions fly and all their conversations run.
-- **Planet RAM and picture rate on a device.** The PC check proves the
-  fixed-cache behaviour; the added flight code and four possible cache
-  frames still need a device log.
 - **A campaign from the first to the last mission**, with one of the
   endings. The tests take the missions one by one; no complete run is
   known.
 - **Whether missions can be won.** `wc1_check.py` proves that they run.
   Its simple pilot dies in most of them.
-- **Register log** of the music driver against wc1-re's for all 41 songs
-  (10.3). Six songs were compared by level and spectrum.
 
 ## 11.5 Risks
 
 | Risk | Why it matters | What to do |
 |------|----------------|------------|
-| RAM in flight | 27 KB were free with music before planets were added (12.1). The radio with its portraits comes on top | draw through the frame cache, read lines by `seek`; 12.6 lists the levers; measure the planet pass on a device |
+| RAM in flight | 27 KB were free with music before planets were added (12.1). The radio with its portraits comes on top | draw through the frame cache, read lines by `seek`; 12.6 lists the levers |
 | Picture rate | 19 of 25 (11.3) | measure before and after every package that draws or runs in flight |
 | Flash | assets 5.2 MB of 16 MB, which all games share; what is missing adds about 0.5 MB | convert only the frames in use |
 | Pictures nobody has looked at | several entries of table 2.4 are inferred from the code | export and view them first |

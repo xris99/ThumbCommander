@@ -21,8 +21,9 @@ Origin FX intro -> title -> main menu (continue / new campaign / options / exit)
 
 A dead pilot's mission does not count and can be flown again, and so can
 one that ends stranded in space (ejected with the carrier lost). Medals,
-promotions, transfers and the endings are text pages; so are the kill board
-and the service record. In the original they are scenes (chapters 6 and 11).
+promotions and transfers use text pages by design; so do the kill board and
+service record. Endings are also text pages while their scenes remain open
+(D). In the original these are scenes (chapters 6 and 11).
 
 `campaign.State` is the saved game (`wc_save.json`): campaign, series,
 mission, ship, rank, kills, medals, badges, score, wingman deaths and
@@ -250,7 +251,8 @@ friend-or-foe picks the nearest ship of the other side by itself.
    `PLAYER_DAMAGE_SYSTEMS` rows) that breaks guns, shields, engine, power
    plant and tanks, and can wound the pilot (`pilot_hit`, four hits kill).
    Damage to the ejection system, targeting, autopilot, computer and radio
-   is only reported so far (11.2 E);
+   is only reported by design (11.1); functional malfunctions and cockpit
+   damage art are not planned;
 4. a ship whose core is gone starts dying (`SM_DYING`), tumbles, then
    `explode` spawns the explosion, a shock wave that damages neighbours,
    and scores the kill (`score_for_kill`). Eight turns later the wreck
@@ -419,9 +421,9 @@ explosion, runs the 80-frame external-camera pullback, draws the scaled
 Simulator flights use `ck4.wc`, skip campaign planets, navigation,
 autopilot, ejection and enemy rout, and never call `post_mission` or save
 the campaign. Track 20 loops, track 21 announces a wave and track 22
-plays game over. High scores last for the current session; the current
-pilot supplies the player name because the Thumby has no DOS keyboard
-entry screen.
+plays game over. High scores are saved in `wc_save.json` under
+`simulator_high_scores` with the fixed `MAVERIK` name; no name entry is
+shown. Campaign saves preserve that key.
 
 ## 4.9 Conversations (talk.py)
 
@@ -442,18 +444,18 @@ The letters are the packages of chapter 11.
 | Port | Original | wc1-re |
 |------|----------|--------|
 | missiles track without waiting (B) | lock-on time, lock tone, heat vs image lock | `src/cockpt.c decrement_lock_time` |
-| own systems: damage to ejection system, targeting, autopilot, computer and radio has no effect, a damaged power plant does not slow the recharging; shown as text and bars (E) | instruments fail at random, the ejection can fail; cockpit damage art, list of damaged systems | `src/cockpt.c malf`, `src/ship.c`, `src/damage.c` |
+| own systems: damage to ejection system, targeting, autopilot, computer and radio has no effect, a damaged power plant does not slow the recharging; shown as text and bars (implemented differently on purpose) | instruments fail at random, the ejection can fail; cockpit damage art, list of damaged systems | `src/cockpt.c malf`, `src/ship.c`, `src/damage.c` |
 | autopilot: no picture of the journey; stops with enemies within 10000 (J) | fly-by camera, formation shots; stops with enemies within 16000 or any other ship within 4000 | `src/auto.c` |
 | landing: fly into the carrier with clearance, from any side (J) | approach from the front, on request | `src/targ.c` |
-| asteroid / mine fields: rocks spawned in front of the player, drifting +-3, recycled past 4300; the fields themselves are faithful - registered with their nav point (radius = speed + 3000, at most seven), activated by proximity (radius + 4300), one spawn attempt per turn likelier the faster the player flies (215 vs speed + 30), cap 12 because the slots are shared with weapons (J) | rocks aimed ahead by travel time, density from the field ship's pilot, Kilrathi nearby freezing the rocks, mines closing at 20 | `src/winmain.c`, `src/mission.c` |
+| asteroid / mine fields: registered with their nav point (radius = speed + 3000, at most seven), activated by proximity (radius + 4300), initial count three plus the field ship's density, one spawn attempt per turn likelier the faster the player flies (215 vs speed + 30), cap 20; rocks still spawned in front of the player, drifting +-3, recycled past 4300 (remaining J) | rocks aimed ahead by travel time, Kilrathi nearby freezing the rocks, mines closing at 20 | `src/winmain.c`, `src/mission.c` |
 | ships with orders to escort, defend or strike: one routine for the first two, simple rules (J) | separate state machines | `src/brains.c escort_mission`, `strike_mission`, `defend_mission` |
 | capital ships hold course and work their turrets (J) | they circle their nav point, warships slow down to fire, tankers speed up and turn on an attacker, the Kilrathi base rotates | `src/brains.c capital_ship_intelligence` |
 | Kilrathi aces: ordinary pilots with the ace tables (A, J) | named, taunt, tracked across missions | `src/comm.c`, `src/mission.c` |
 | radio: 4 orders, stock replies (A) | full menus, taunts, all 11 message kinds | chapter 7 |
 | one camera, cockpit front (J) | left / right / rear views, chase, missile camera | `src/view.c` |
 | difficulty untuned: the test bot dies in most missions it does not win quickly (J) | - | - |
-| one saved game (K) | eight, the bunks of the barracks | `src/barracks.c` |
-| training simulator: session-local high scores and the current pilot's name instead of DOS keyboard entry (K) | random high-score table and name entry | `src/trainsim.c` |
+| one saved game (implemented differently on purpose) | eight, the bunks of the barracks | `src/barracks.c` |
+| training simulator: persistent high score in `wc_save.json` under the fixed MAVERIK name, without name entry | random high-score table and name entry | `src/trainsim.c` |
 | Secret Missions 2, four missions in a Dralthi: no cockpit, most scenes missing, no disguise (I) | the Kilrathi ignore the ship until its guns hit one of theirs | `src/port/game/campaign.c` |
 
 ## 4.11 Checks
@@ -468,9 +470,12 @@ The letters are the packages of chapter 11.
   mission is winnable. It also tests the direction of the ship pictures,
   an escort, three ambushes, the rules of the flight music, that every
   conversation runs to its end without a key, that every star system
-  selects valid planet frames and the planet pass reuses the fixed cache,
-  all four training-simulator missions complete their wave transitions,
-  that each wingman is buried with his own words after the debriefing of
+   selects valid planet frames and the planet pass reuses the fixed cache,
+   all four training-simulator missions complete their wave transitions,
+   the simulator score survives simulator and campaign save/reload under
+   MAVERIK, and asteroid fields start with three plus their density and
+   clear on exit,
+   that each wingman is buried with his own words after the debriefing of
   the mission he died in, who is offered in the bar, and who survives a
   killing blow.
 

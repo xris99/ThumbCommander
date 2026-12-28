@@ -3,6 +3,7 @@ from thumby_engine.platform import (display, buttonA, buttonB, buttonU,
                                     buttonD, buttonL, buttonR, buttonMENU)
 from gc import collect
 import sys
+import json
 import wcdata as D
 import wcgfx as G
 import ui
@@ -10,6 +11,9 @@ import ui
 ENEMIES = (b'Salthi', b'Dralthi', b'Krant', b'Gratha')
 BUILT_IN = (b'BISHOP', b'GOBLIN', b'JEFFTEP', b'MANGLER', b'THE MAN',
             b'MONGO')
+SAVE_FILE = 'wc_save.json'
+SCORE_KEY = 'simulator_high_scores'
+PLAYER_NAME = 'MAVERIK'
 
 
 class Arcade:
@@ -76,15 +80,83 @@ class Arcade:
 
 
 class HighScores:
-    def __init__(self, ai, state):
+    def __init__(self, ai, state, filename=SAVE_FILE):
         self.ai = ai
         self.state = state
+        self.filename = filename
         self.entries = [[9, 12000], [10, 11000], [11, 10000],
                         [12, 9000], [13, 8000], [8, 0]]
+        self.load()
+
+    def _sort(self):
+        for outer in range(len(self.entries)):
+            for inner in range(outer + 1, len(self.entries)):
+                if self.entries[inner][1] > self.entries[outer][1]:
+                    self.entries[outer], self.entries[inner] = \
+                        self.entries[inner], self.entries[outer]
+
+    def player_score(self):
+        for pilot, score in self.entries:
+            if pilot == 8:
+                return score
+        return 0
+
+    def load(self):
+        if not self.filename:
+            return False
+        try:
+            with open(self.filename, 'r') as f:
+                data = json.load(f)
+            if type(data) is not dict:
+                return False
+            score_data = data.get(SCORE_KEY)
+            if type(score_data) is not dict:
+                return False
+            entries = score_data['entries']
+            if len(entries) != 6:
+                return False
+            loaded = []
+            found_player = False
+            for entry in entries:
+                if len(entry) != 2:
+                    return False
+                pilot, score = entry
+                if type(pilot) is not int or type(score) is not int:
+                    return False
+                if pilot < 0 or pilot > 14 or score < 0:
+                    return False
+                loaded.append([pilot, score])
+                if pilot == 8:
+                    found_player = True
+            if not found_player:
+                return False
+            self.entries = loaded
+            self._sort()
+            return True
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            return False
+
+    def save(self):
+        if not self.filename:
+            return False
+        try:
+            try:
+                with open(self.filename, 'r') as f:
+                    data = json.load(f)
+            except OSError:
+                data = self.state.to_dict() if self.state is not None else {}
+            if type(data) is not dict:
+                return False
+            data[SCORE_KEY] = {'name': PLAYER_NAME, 'entries': self.entries}
+            with open(self.filename, 'w') as f:
+                json.dump(data, f)
+            return True
+        except (OSError, ValueError, TypeError, AttributeError):
+            return False
 
     def name(self, pilot):
         if pilot == 8:
-            return self.state.callsign.encode()
+            return PLAYER_NAME.encode()
         if pilot > 8:
             return BUILT_IN[pilot - 9]
         if 0 <= pilot < len(self.ai.pilots):
@@ -106,11 +178,7 @@ class HighScores:
             return found
         else:
             self.entries[found][1] = score
-        for outer in range(len(self.entries)):
-            for inner in range(outer + 1, len(self.entries)):
-                if self.entries[inner][1] > self.entries[outer][1]:
-                    self.entries[outer], self.entries[inner] = \
-                        self.entries[inner], self.entries[outer]
+        self._sort()
         for i in range(len(self.entries)):
             if self.entries[i][0] == pilot:
                 return i
@@ -208,7 +276,10 @@ def run(game):
         else:
             ui.page(b'VICTORY', [b'Score: ' +
                                  str(arcade.score * 10).encode()])
+    previous = scores.player_score()
     scores.insert(8, arcade.score)
+    if arcade.score > previous:
+        scores.save()
     game._play_music(30)
     scores.show()
     sys.modules.pop('world', None)

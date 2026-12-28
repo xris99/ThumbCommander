@@ -99,6 +99,8 @@ of `world.py` and `ai.py` for the mapping):
   nebulae around each star system (`init_constellation`);
 - mission scoring, kill scoring, promotions, medals and the series
   tree walk between missions;
+- asteroid-field activation and mission density (three base rocks plus
+  the field value);
 - the scenes themselves, with the original's positions and timing, and the
   rules that choose the music in flight.
 
@@ -115,17 +117,17 @@ of `world.py` and `ai.py` for the mapping):
 - The autopilot shows no picture of the journey. It stops, as in the
   original, where enemies wait or a field of asteroids or mines begins.
 - Not there yet: most of the radio (there are four orders, the landing
-  request and a few made-up lines), the wait for a missile lock, the
-  scenes for medals, the colonel's office and the endings (text pages
-  instead), the bar and the barracks as rooms, views to the side and the
-  rear, and more than one saved game. The Rec Room's training simulator
-  uses session-local high scores and the current pilot's name instead of
-  the DOS keyboard entry.
+  request and a few made-up lines), the wait for a missile lock, the scenes
+  for the endings (text pages instead), and views to the side and the rear.
+- Implemented differently on purpose: one saved game instead of eight
+  bunks; medal ceremony and the colonel's office as text pages (the office
+  has no scene or track 36); damage reported in text and bars rather than
+  functional system failures and cockpit damage art; and the bar and
+  barracks as menus over their pictures.
 - Simplified: escort, defend and strike missions of the other ships,
   capital ships (they fire, but only hold their course), Kilrathi aces (no
-  taunts, not tracked between missions), some of the damage to your own
-  systems (reported, without effect), landing (from any side). In Secret
-  Missions 2 the captured Dralthi has no cockpit.
+  taunts, not tracked between missions), and landing (from any side). In
+  Secret Missions 2 the captured Dralthi has no cockpit.
 - Gun bolts use a swept hit test, so they cannot pass through a ship
   between two turns as they can in the original.
 
@@ -140,7 +142,7 @@ ai.py         pilot intelligence and manoeuvre scripts
 flight.py     cockpit, 3-D view, controls, flight computer
 sky.py        space dust, stars, planets, suns and nebulae of a flight
 campaign.py   series tree, scoring, promotions, saved game
-training.py   enemy selection, arcade waves, scoring and high scores
+training.py   enemy selection, arcade waves, persistent MAVERIK high score in wc_save.json
 
 talk.py       conversation director, talking heads, branch tests
 roomseq.py    briefing room and flight deck with the pilots in them

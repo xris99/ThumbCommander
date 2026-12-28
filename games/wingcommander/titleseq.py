@@ -941,27 +941,22 @@ def _update_hazards():
 
 
 def _start_hazard_field(region):
-    """start_hazard_field (winmain.c:457-467): the do-while with the
-    post-increment runs for slots 1, 2 and 3 - three hazards."""
+    """Start with three rocks plus the field's density, using the
+    available hazard slots after slot 0."""
     global field
     _remove_all_hazards()
     field = fields[region]
-    slot = 1
-    while True:
+    for slot in range(1, min(4 + field['density'], 20)):
         haz[slot] = _make_hazard()
-        if slot >= 3:
-            break
-        slot += 1
 
 
-def _add_hazard_field(typ, center, radius):
-    """add_hazard_field (winmain.c:470-484): outer and inner radius are
-    the same value."""
+def _add_hazard_field(typ, center, radius, density):
+    """Register a field and its initial hazard density."""
     global fields
     if len(fields) >= 7:
         return
     fields.append({'type': typ, 'center': center, 'outer': radius,
-                   'inner': radius})
+                   'inner': radius, 'density': density})
 
 
 def _check_hazards():
@@ -1236,7 +1231,7 @@ def _cinematic(fb):
     e.rp = 0                             # :250-252, the slot-0 rotations
     e.ry = 0
     e.rr = 0
-    _start_hazard_field(0)               # :253, slots 1..3
+    _start_hazard_field(0)               # :253, initial field density
     # The original goes straight into the first credit's drawn frames;
     # the port holds four drawn turns so the harness can photograph
     # the entry explosions (documented deviation).
@@ -2153,7 +2148,8 @@ def _set_up_action_sphere(nav):
     # record's centre is in world units, the fields want 24.8 (the
     # _is_within comparison left shifts its radius and reads 24.8 deltas)
     for h in w.hazards:
-        _add_hazard_field(h[4], (h[0] << 8, h[1] << 8, h[2] << 8), h[3])
+        _add_hazard_field(h[4], (h[0] << 8, h[1] << 8, h[2] << 8), h[3],
+                          h[5])
 
 
 def _init_view():

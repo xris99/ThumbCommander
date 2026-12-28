@@ -91,15 +91,15 @@ work ahead (chapter 11).
 | **objdata.c**, **game.c**, **data.c** | ship / weapon statistics, AI tables, cockpit geometry | `tool/wc1/tables.py` |
 | **targ.c**, **auto.c**, **nav.c** | objectives, autopilot, nav map | `world.py`, `flight.py` (without the autopilot's film) |
 | **cmpgn.c** `LoadFace`, `LongTalk`, `CloseTalk`, `ParseMouthAnimation`, `ParseFaceAnimation` | talking heads | `talk.py` (chapter 5) |
-| screens.c (rest) | briefing room, podium, flight deck, death, funeral shots; medals, "The End" | `roomseq.py`, `deathseq.py`, `funeralseq.py`; medals and "The End" not ported |
-| cmpgn.c `Office`, killbrd.c | colonel's office; bar, kill board | the kill board as a text page; the rooms not ported |
+| screens.c (rest) | briefing room, podium, flight deck, death, funeral shots; medals, "The End" | `roomseq.py`, `deathseq.py`, `funeralseq.py`; medal ceremony is a text page by design; "The End" is not ported |
+| cmpgn.c `Office`, killbrd.c | colonel's office; bar, kill board | office and kill board are text pages and the bar is a menu by design |
 | **logic.c** `LoadSceneAnimationResources` ... `PlaySceneAnimation`, **pilot.cpp** `ShowMeanwhileTransition` | scripted cutscene animations | `scene.py` (6.1) |
 | **cutscene.c**, **launch.c**, **eject.c**, **title.c** | hard-coded cutscenes | `scramble.py`, `launchseq.py`, `ejectseq.py`, `funeralseq.py`, `titleseq.py` (6.2) |
 | ending.c | the endings | not ported |
 | comm.c, cockpt.c `send_message`, `npc_communication`, `vid_transmit` | radio | not ported, chapter 7 |
 | **music.c** | music state machine, `gametrack`, sound-effect dispatch | `wctune.py`, `flight.py` (chapters 8, 9) |
 | cockpt.c, damage.c, select.c, view.c | cockpit instruments, damage display, camera views | partly in `flight.py` |
-| barracks.c, trainsim.c | save / load screen, training simulator | not ported |
+| barracks.c, trainsim.c | save / load screen, training simulator | one save by design; `training.py` (4.8.1) |
 | dib.c, winmain.c, winsys.c, sound.c, `ix/` | Windows back end | irrelevant |
 
 `include/wcdata.h` holds the on-disk record layouts (mission, nav

@@ -617,6 +617,42 @@ def check_planets(D, T, A, fonts, pal, campaign, flight, M):
     return None
 
 
+def check_asteroids(D, T, A, campaign, W):
+    try:
+        cases = ((0, 1, 0, 10, 3, 0, 3),
+                 (2, 4, 0, 6, 2, 4, 7))
+        for c, s, m, slot, nav, density, expected in cases:
+            state = campaign.State(A)
+            state.campaign = c
+            state.series = s
+            w = W.World(T, A, D.Mission(c, s, m), state)
+            w.hazards = []
+            w.haz_ms = []
+            w.add_hazard_field(slot, nav)
+            if len(w.hazards) != 1 or w.hazards[0][5] != density:
+                return 'asteroid field density was not read'
+            h = w.hazards[0]
+            p = w.o[0]
+            W.M.identity(p.m)
+            p.x = h[0] << 8
+            p.y = h[1] << 8
+            p.z = h[2] << 8
+            w.hazard_turn()
+            count = sum(ob.cls in (W.C_ASTEROID, W.C_MINE)
+                        for ob in w.o[W.NSHIP:])
+            if count != expected or w.active_hazard is not h:
+                return 'asteroid field has the wrong initial density'
+            p.x = (h[0] + 100000) << 8
+            w.hazard_turn()
+            count = sum(ob.cls in (W.C_ASTEROID, W.C_MINE)
+                        for ob in w.o[W.NSHIP:])
+            if count or w.active_hazard is not None:
+                return 'asteroid field did not reset after exit'
+        return None
+    except Exception as exc:
+        return '%s: %s' % (type(exc).__name__, exc)
+
+
 def check_training(D, T, A, fonts, pal, campaign, flight, training, W):
     try:
         arcade = training.Arcade(0)
@@ -633,11 +669,54 @@ def check_training(D, T, A, fonts, pal, campaign, flight, training, W):
         if arcade.turn() != 4 or arcade.time != 0:
             return 'arcade timer did not expire'
         state = campaign.State(A)
-        scores = training.HighScores(A, state)
-        if scores.name(8) != state.callsign.encode():
+        state.callsign = 'OTHER'
+        scores = training.HighScores(A, state, None)
+        if scores.name(8) != b'MAVERIK':
             return 'arcade high score uses the wrong pilot name'
         if scores.insert(8, 13000) != 0 or scores.entries[0][1] != 13000:
             return 'arcade high score was not sorted'
+        import os
+        import json
+        filename = 'wc1-test-save.json'
+        old_save = campaign.SAVE_FILE
+        try:
+            os.remove(filename)
+        except OSError:
+            pass
+        try:
+            state.missions = 7
+            state.callsign = 'KEEP'
+            with open(filename, 'w') as f:
+                json.dump(state.to_dict(), f)
+            saved = training.HighScores(A, state, filename)
+            saved.insert(8, 14000)
+            if not saved.save():
+                return 'arcade high score could not be saved'
+            with open(filename, 'r') as f:
+                data = json.load(f)
+            if data['simulator_high_scores']['name'] != 'MAVERIK' or \
+                    data['missions'] != 7 or data['callsign'] != 'KEEP':
+                return 'arcade high score did not merge with the campaign save'
+            loaded = training.HighScores(A, state, filename)
+            if loaded.player_score() != 14000 or \
+                    loaded.name(8) != b'MAVERIK':
+                return 'arcade high score did not survive reload'
+            loaded.insert(8, 100)
+            if loaded.player_score() != 14000:
+                return 'arcade high score was overwritten by a lower score'
+            campaign.SAVE_FILE = filename
+            if not state.save():
+                return 'campaign save failed'
+            campaign.SAVE_FILE = old_save
+            reloaded = training.HighScores(A, state, filename)
+            if reloaded.player_score() != 14000:
+                return 'campaign save erased the simulator score'
+        finally:
+            campaign.SAVE_FILE = old_save
+            try:
+                os.remove(filename)
+            except OSError:
+                pass
         cockpit = D.load('ck4.wc')
         if len(cockpit) != D.CK_SIZE:
             return 'simulator cockpit has the wrong size'
@@ -852,6 +931,10 @@ def main():
         failed += 1
     err = check_training(D, T, A, fonts, pal, campaign, flight, training, W)
     print('training simulator:', err or 'ok')
+    if err:
+        failed += 1
+    err = check_asteroids(D, T, A, campaign, W)
+    print('asteroid density:', err or 'ok')
     if err:
         failed += 1
     share = check_headings(M, T)

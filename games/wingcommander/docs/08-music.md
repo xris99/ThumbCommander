@@ -344,7 +344,7 @@ becomes 1; the flight code reads that flag.
 | 33 | 53 | loop, exits | debriefing after a good mission; "Meanwhile" after a won series; victory ending |
 | 34 | 44 | loop, exits | debriefing after a poor mission; "Meanwhile" after a lost series; retreat ending |
 | 35 | 125 | loop | barracks |
-| 36 | 108 | loop | colonel's office (not played by the port: package C) |
+| 36 | 108 | loop | colonel's office (not used: the text-page office is intentional) |
 | 37 | 24 | loop, exits | no call found |
 | 38 | 24 | loop, exits | medal ceremony, medal 3 |
 | 39 | 17 | loop, exits | medal ceremony, medals 0 and 1 |
@@ -356,8 +356,8 @@ tracks above: intro 19, title/main menu 23, briefing 25, flight plan 26,
 hangar 27, launch/fly-off 28, landing 29, bar/kill board 30, ejection
 31, death/funeral 32 (branches 0/1), debriefing and "Meanwhile" 33/34,
 barracks/service record 35, medal pages 38/39/40 and ending pages 33/34/23.
-Options keeps the current scene's track. The colonel's office (track 36)
-does not exist in the port yet. A missing scene-art file does not suppress
+Options keeps the current scene's track. The colonel's office remains a
+text page without track 36 by design. A missing scene-art file does not suppress
 the requested music. The flight has its own player for tracks 0-18 and the
 simulator's tracks 20-22 (8.7).
 

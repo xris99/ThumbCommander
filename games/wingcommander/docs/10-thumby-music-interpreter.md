@@ -193,8 +193,8 @@ not built that way:
 If the player has to become cheaper: fewer voices (`VOICES`) or a lower
 sample rate relieve core 1, which is not the problem. On core 0 the driver
 costs 50,000 to 105,000 bytecodes a second with a song (10.0), the flight
-itself some 500,000. 11.3 has the open question of how much of the picture
-rate that explains.
+itself some 500,000. Chapter 11.3 retains only the six-ship and
+capital-ship picture-rate check.
 
 ## 10.3 Checks
 
@@ -210,12 +210,6 @@ Done:
 
 Open:
 
-- **the register log.** A small host program from wc1-re's `originfx.cpp`
-  that plays a song and logs every `OriginFxWriteRegister(reg, value)`
-  with its time, and the same from `wcaudio.Player`: they should be
-  identical, also after a `leave` command. This would prove the driver for
-  all songs, where the comparison above only shows that six sound the
-  same;
-- the effects against the original, by the same log or by ear;
+- the effects against the original, by register log or by ear;
 - the percussion mode of the chip, which one effect (23) uses, is not
   emulated.

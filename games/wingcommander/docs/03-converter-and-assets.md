@@ -127,16 +127,16 @@ On the device all these files are one, `pack.wc` (3.6).
 
 ## 3.3 What is *not* converted yet
 
-The packages are those of chapter 11.
+The packages are those of chapter 11. The text-page medal/office,
+text-and-bar damage display, menu bar/barracks and one-save implementations
+are intentional; their additional scene art is not planned.
 
 | Needed for | Source | Suggested output |
 |-----------|--------|------------------|
-| medal ceremony, office (C) | BRIEFING.VGA 7, 8, 10 | sprite sets, close-ups into `bdrop.wc` |
 | endings (D) | TITLE.VGA 2, 5, OBJECTS.VGA 14 is `fx14.wcs` | sprite sets |
-| bar with its pilots, barracks (F) | RECROOM.VGA 3-11, 12 (only frame 0 is there) | sprite sets |
 | radio portraits (A) | WINGMEN.VGA, WINGMEN1.VGA | one small sprite set |
 | cockpit and scenes of the Dralthi (I) | PCSHIP.V05 | like the other four ships |
-| damage in the cockpit (E), views to the sides and rear (J) | PCSHIP.V0N 1, 2, 7, COCKPIT.VGA 4-7 | sprite sets, `ck<N>.wc` |
+| views to the sides and rear (J) | PCSHIP.V0N 1, 2, 7, COCKPIT.VGA 4-7 | sprite sets, `ck<N>.wc` |
 
 ## 3.4 Adding an asset kind: the recipe
 

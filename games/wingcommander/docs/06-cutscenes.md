@@ -1,8 +1,9 @@
 # 6. Cutscenes
 
-State today: everything in this chapter runs, except the medal ceremony,
-the colonel's office, the bar and the barracks as rooms, and the endings
-(packages C, F and D of chapter 11). `scene.py` plays the scripted
+State today: everything in this chapter runs except the endings (package D
+of chapter 11). The medal ceremony and colonel's office are text pages, and
+the bar and barracks are menus over pictures, intentionally (11.1).
+`scene.py` plays the scripted
 animations, one module each the hard-coded scenes. The original has two
 kinds of cutscene, and they needed different approaches:
 
@@ -293,10 +294,10 @@ plays, the sound effects of none (11.2 H).
 | Simulator game over | `ShowGameOverScreen` (`src/screens.c`) | explosion art, TITLE.VGA 1 | 22 | | `flight.py:Flight.game_over` |
 | Ejection, drifting in space | `ejection_sequence`, `stranded_sequence` (`src/eject.c`) | PILOTANM.VGA 1, 2, PCSHIP 0, 3, 5 | 31 | 33, 34 | `ejectseq.py` |
 | Funeral (player or wingman) | `funeral_sequence`, `funeral_player`, `funeral_wingman` | BRIEFING.VGA 9 | 32 | 29, 31, 36 | `funeralseq.py` |
-| Medal ceremony | `AwardCampaignMedal` and the shot functions | BRIEFING.VGA 8, 10 | 38-40 | | text page (C) |
-| Colonel's office (promotion, transfer) | `Office` (`src/cmpgn.c`) | BRIEFING.VGA 7 | 36 | | text pages, without the song (C) |
-| Bar with seated pilots | `RecRoom` (`src/killbrd.c`) | RECROOM.VGA 0, 1, 3-11 | 30 | | a menu over the empty bar (F) |
-| Barracks | `BarracksScreen` (`src/barracks.c`) | RECROOM.VGA 12 | 35 | 35 | a menu over the picture (F) |
+| Medal ceremony | `AwardCampaignMedal` and the shot functions | BRIEFING.VGA 8, 10 | 38-40 | | text page (implemented differently on purpose) |
+| Colonel's office (promotion, transfer) | `Office` (`src/cmpgn.c`) | BRIEFING.VGA 7 | 36 | | text page without the song (implemented differently on purpose) |
+| Bar with seated pilots | `RecRoom` (`src/killbrd.c`) | RECROOM.VGA 0, 1, 3-11 | 30 | | menu over the empty bar (implemented differently on purpose) |
+| Barracks | `BarracksScreen` (`src/barracks.c`) | RECROOM.VGA 12 | 35 | 35 | menu over the picture (implemented differently on purpose) |
 | Origin FX intro | `SdlPlayDosStartupIntro` (`src/port/game/dos_intro.c`) | TITLE.VGA 3, 6-17 | 19 | | `introfx.py` |
 | Intro and credits | `Title_Sequence`, `intro_drawbackgroundships` (`src/title.c`) | TITLE.VGA 0, 1, 4 | 23 | | `titleseq.py` |
 | Victory ending | `ShowCampaignVictorySequence` (`src/ending.c`) | TITLE.VGA 2, 3, 5 | 33 | | text page (D) |
@@ -348,11 +349,11 @@ into `tool/wc1_selfplay.py`.
 |--------|---------------|
 | before a mission | done: `Game.mission`, between briefing and `fly()` (hangar run, deck, launch) |
 | after a flight | done: `Game.mission` after `fly()` returns: `R_LANDED` -> landing with `world.damage_level()`; `R_DEAD` -> death, funeral; `R_EJECTED` -> ejection |
-| after the debriefing | done: the wingman's funeral (`out.wingman_lost`, `gameflow.c:468-469` - plays even when the player ejected, before the office). Open: medal (`out.medal`), office (`out.office`: promotion or transfer), now text pages in `Game.summary` |
+| after the debriefing | done: the wingman's funeral (`out.wingman_lost`, `gameflow.c:468-469` - plays even when the player ejected, before the office). Medal and office are text pages in `Game.summary` by design |
 | end of a series | done: `out.sequence` -> Meanwhile scene. Open: the endings, now text pages in `Game.ending` |
 
-Each scene can be added on its own, with the text page as the fallback
-when its asset file is missing.
+The ending scenes can be added on their own, with the text page as the
+fallback when their asset file is missing.
 
 ### The scenes around a flight
 

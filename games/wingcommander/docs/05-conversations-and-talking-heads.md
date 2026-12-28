@@ -4,9 +4,9 @@ State today: `talk.py` plays every conversation with branches, tokens,
 colours and the nav map, with the talking heads of shots 20-32: head,
 close-up backdrop, lip sync and eye animation driven by time. `roomseq.py`
 shows the room shots of a briefing and a debriefing (5.9), `funeralseq.py`
-those of the funeral (6.2). Lines go on by themselves. Open are the medal
-shots (6-8, 16), the colonel's office and the bar seen as a room (packages
-C and F of chapter 11).
+those of the funeral (6.2). Lines go on by themselves. The medal shots,
+colonel's office and bar are implemented differently on purpose as text
+pages and menus (11.1), not as open room animations.
 
 Source: `SceneDirector` and the shot functions in wc1-re
 `src/screens.c`; `LoadFace`, `LongTalk`, `CloseTalk`, `CloseLook`,

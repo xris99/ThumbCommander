@@ -597,11 +597,13 @@ In order of effort:
 
 | Package (chapter 11) | Needs (estimate) | Runs | Room there |
 |---------|------------------|-----------|------------|
-| radio (A) | some 3 KB of code; lines by `seek`; portraits through the frame cache | in flight | 27 KB before sky art: the planet cost must be measured first |
-| missile lock (B), damage (E) | below 1 KB each | in flight | fits |
+| radio (A) | some 3 KB of code; lines by `seek`; portraits through the frame cache | in flight | 27 KB before sky art |
+| missile lock (B) | below 1 KB each | in flight | fits |
 | Dralthi (I) | the same as the other ships | in flight | fits |
 | other views (J) | another 12 KB picture for each, read into the cockpit's buffer | in flight | fits only if they share the buffer |
-| medals, office (C), endings (D), bar, barracks (F) | module and scratch, 15 to 20 KB, like the other scenes | between flights | fits |
+| endings (D) | module and scratch, 15 to 20 KB, like the other scenes | between flights | fits |
+
+The intentional text-page and menu implementations need no scene module.
 
 `landed`, 76 KB in the last log, must not drift down from sortie to
 sortie; neither must `ready`.

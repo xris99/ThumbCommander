@@ -162,12 +162,12 @@ uses the reference's frame/deadline comparison, including its strict
 first-frame suppression. The low-shield alarm starts immediately and
 then retriggers every ten turns while the condition remains.
 
-Not played yet:
+Not played yet or intentionally unused:
 
 | Effects | Wait for |
 |---------|----------|
 | 21, 22, 24 lock tones | the missile lock (package B); without it there is nothing to announce |
-| 3, 7, 23, 31 malfunctions | damaged systems with an effect (E) |
+| 3, 7, 23, 31 malfunctions | not used: functional damage is intentionally reported in text and bars (11.1) |
 | 25 menu click, 27 explosion in the cockpit, 13 debris | only their calls (H) |
 | 14-17 hangar and deck, 11, 18-20 launch, 29-31 and 36 funeral, 33, 34 ejection, 35 barracks, 4 in the death scene | the scenes load no effects; they have the music's player (H) |
 | 26 | no call found in the original |

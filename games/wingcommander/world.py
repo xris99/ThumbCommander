@@ -25,6 +25,7 @@ RATING_PLAYER = 8              # a pilot with a name has the rating pilot - 5:
                                # 0-7 the wingmen, 8 the player, 9-12 the
                                # Kilrathi aces; everybody else has -1
 NOBJ = 44
+HAZARD_SLOTS = 20
 
 # The fields Obj.clear writes, in clear's order. tool/wc1_check.py runs
 # its Lite-default comparison over this tuple, and holds the rule that
@@ -376,8 +377,9 @@ class World:
         self.result = R_FLYING
         self.nav = -1                    # current action sphere
         self.wave = -1
-        self.hazards = []                # [x, y, z (units), radius, kind]
+        self.hazards = []                # [x, y, z, radius, kind, density]
         self.haz_ms = []                 # field ships already registered
+        self.active_hazard = None
         self.wingman = -1
         self.kills = 0
         self.wing_kills = 0
@@ -591,7 +593,8 @@ class World:
         self.haz_ms.append(ms)
         nx, ny, nz = self.mis.nav_pos(nav)
         self.hazards.append([(nx + rec[6]) >> 8, (ny + rec[7]) >> 8,
-                             (nz + rec[8]) >> 8, rec[13] + 3000, typ])
+                             (nz + rec[8]) >> 8, rec[13] + 3000, typ,
+                             rec[15]])
 
     def init_ship(self, ms, nav):
         mis = self.mis
@@ -794,6 +797,7 @@ class World:
         # point on its way, so none is missed.
         self.hazards = []
         self.haz_ms = []
+        self.active_hazard = None
         for ms in mis.nav_ships(nav):
             if ms != -1:
                 self.init_ship(ms, nav)
@@ -1769,39 +1773,22 @@ class World:
                 return h
         return None
 
-    def hazard_turn(self):
-        """Rocks and mines live while the player is near a field and are
-        recycled past that distance (near_field = radius + 4300 units,
-        winmain.c:289-294; ok_hazard_spot recycles field objects at
-        4300, winmain.c:358-367). The spawn chance is the original's:
-        one attempt every turn, likelier the faster the player flies -
-        RandomBelowOrEqual(215) below the real velocity plus 30
-        (update_hazards, winmain.c:435-454). The original keeps 20
-        object slots just for hazards; here they are shared with the
-        weapon objects, so the cap is 12 rather than 20 (a deviation,
-        listed in docs/04 4.10). Rocks are still spawned in front of
-        the player, drifting at +-3 units a turn rather than aimed by
-        travel time - the documented simplification."""
-        h = self.in_hazard()
+    def start_hazard_field(self, h):
         o = self.o
-        p = o[0]
-        count = 0
         for i in range(NSHIP, NOBJ):
-            ob = o[i]
-            if ob.cls == C_ASTEROID or (ob.cls == C_MINE and ob.owner == -1):
-                if h is None or self.dist(p, ob) > 4300:
-                    self.remove(ob)
-                else:
-                    count += 1
-        if h is None or count >= 12:
-            return
-        speed = M.mag(p.vx, p.vy, p.vz) >> 8
-        if rndle(215) >= speed + 30:
-            return
+            if o[i].cls == C_ASTEROID or \
+                    (o[i].cls == C_MINE and o[i].owner == -1):
+                self.remove(o[i])
+        for _ in range(min(3 + h[5], HAZARD_SLOTS)):
+            if not self.spawn_hazard(h):
+                break
+
+    def spawn_hazard(self, h):
+        p = self.o[0]
         mine = h[4] == OT_MINE_FIELD
         ob = self.new_object(OT_MINE if mine else OT_ASTEROID1 + rnd(6), -1)
         if ob is None:
-            return
+            return False
         m = p.m
         ahead = randint(2500, 4500)
         sx = randint(-1500, 1500)
@@ -1814,6 +1801,34 @@ class World:
             ob.vy = randint(-3, 3) << 8
             ob.vz = randint(-3, 3) << 8
         ob.counter = rnd(8)
+        return True
+
+    def hazard_turn(self):
+        """Start a field with three rocks plus its mission density, then
+        refill it while the player is near. The ongoing roll remains speed
+        plus 30; the original has 20 hazard slots."""
+        h = self.in_hazard()
+        if h is not self.active_hazard:
+            self.active_hazard = h
+            if h is not None:
+                self.start_hazard_field(h)
+                return
+        o = self.o
+        p = o[0]
+        count = 0
+        for i in range(NSHIP, NOBJ):
+            ob = o[i]
+            if ob.cls == C_ASTEROID or (ob.cls == C_MINE and ob.owner == -1):
+                if h is None or self.dist(p, ob) > 4300:
+                    self.remove(ob)
+                else:
+                    count += 1
+        if h is None or count >= HAZARD_SLOTS:
+            return
+        speed = M.mag(p.vx, p.vy, p.vz) >> 8
+        if rndle(215) >= speed + 30:
+            return
+        self.spawn_hazard(h)
 
     # --- objectives ----------------------------------------------------------
     def find_objective(self, typ, index):

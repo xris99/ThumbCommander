@@ -64,8 +64,16 @@ class State:
 
     def save(self):
         try:
+            data = self.to_dict()
+            try:
+                with open(SAVE_FILE, 'r') as f:
+                    old = json.load(f)
+                if type(old) is dict and 'simulator_high_scores' in old:
+                    data['simulator_high_scores'] = old['simulator_high_scores']
+            except (OSError, ValueError):
+                pass
             with open(SAVE_FILE, 'w') as f:
-                json.dump(self.to_dict(), f)
+                json.dump(data, f)
             return True
         except OSError:
             return False
