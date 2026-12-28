@@ -16,12 +16,10 @@ from thumby_engine.platform import (display, buttonA, buttonB, buttonU,
                                     buttonRB, buttonMENU, rumble)
 from array import array
 from struct import unpack_from
-from random import randint
 from gc import collect, mem_free
 import sys
 from time import ticks_ms, ticks_diff, ticks_add
 import ui
-from math import acos
 import wcmath as M
 import wcgfx as G
 import wcdata as D
@@ -29,6 +27,30 @@ import world as W
 import ai
 import sky
 import wckeys as keys   # the key map the player edits in the options menu
+from micropython import const
+
+# Numbers of world.py, as constants of this file (see ai.py)
+NSHIP = const(10)
+NOBJ = const(44)
+C_NULL = const(0)
+C_EXPLOSION = const(5)
+C_DEBRIS = const(6)
+C_PROJECTILE = const(8)
+C_ASTEROID = const(9)
+C_MINE = const(10)
+C_MISSILE = const(11)
+C_SHIP = const(12)
+C_CAPITAL = const(13)
+SM_AFTERBURNER = const(1)
+SM_DYING = const(9)
+SIDE_KILRATHI = const(1)
+OT_MINE_FIELD = const(23)
+OT_EXPLOSION0 = const(48)
+OT_EXPLOSION1 = const(49)
+R_LANDED = const(1)
+R_EJECTED = const(2)
+R_DEAD = const(4)
+R_ABORT = const(5)
 
 # Game time. One game turn (World.update) is a tenth of a second: the
 # original's numbers are per turn and read "times ten per second" - its
@@ -44,21 +66,23 @@ SPEED_NAMES = (b'original', b'1.25x', b'1.5x', b'2x')
 # Picture-rate cap in flight. 25, not 30: the firmware rounds the wait
 # to whole ms (33) but ticks on the exact period (33.33 ms), and at 30
 # the ThumbyColor flickered black under load (device test). 25 = 40 ms.
-PICTURES = 25
+PICTURES = const(25)
 PACE = True             # False: a turn every frame (the test tools)
 
-PIC_Y = 16              # top row of the 128x96 picture
-FX = 64                 # focal length in pixels, horizontal
-FY = 77                 # vertical (the original's 1:1.2 pixels)
+PIC_Y = const(16)              # top row of the 128x96 picture
+FX = const(64)                 # focal length in pixels, horizontal
+FY = const(77)                 # vertical (the original's 1:1.2 pixels)
 
-WHITE = 0xFFFF
-GREY = 0x8410
-DGREY = 0x4208
-RED = 0xF800
-GREEN = 0x07E0
-BLUE = 0x3DFF
-YELLOW = 0xFFE0
-ORANGE = 0xFD20
+TABLE = const(13)       # numbers for each object, see wcgfx.py
+
+WHITE = const(0xFFFF)
+GREY = const(0x8410)
+DGREY = const(0x4208)
+RED = const(0xF800)
+GREEN = const(0x07E0)
+BLUE = const(0x3DFF)
+YELLOW = const(0xFFE0)
+ORANGE = const(0xFD20)
 
 # sprite set per effect type
 _BOLT_SET = {24: 'fx06.wcs', 25: 'fx08.wcs', 26: 'fx07.wcs',
@@ -96,7 +120,7 @@ HAND_SO = tuple((round(dx * 128 / 320), round(dy * 96 / 200))
 # -9 .. 9 axes of controls() that pick the hand's pose.
 STICK_PIVOT = (59, 110)              # shaft foot, between the knees
 STICK_BASE = (56, 109, 7, 3)         # base plate, above the 112 bar
-STICK_TRAVEL = 3                     # px of knob travel at a full axis
+STICK_TRAVEL = const(3)                     # px of knob travel at a full axis
 
 
 def stick_knob(st_x, st_y):
@@ -109,9 +133,9 @@ def stick_knob(st_x, st_y):
 # Free heap below which a flight stays silent: the effects player takes
 # some 10 KB, and the flight must keep the rest. Below MUSIC_ROOM it has
 # effects but no music, which takes some 8 KB more.
-AUDIO_ROOM = 26000
-MUSIC_ROOM = 34000
-MUSIC_TRACKS = 13               # the most any flight song (0 to 18) has
+AUDIO_ROOM = const(26000)
+MUSIC_ROOM = const(34000)
+MUSIC_TRACKS = const(13)               # the most any flight song (0 to 18) has
 
 
 def num(n):
@@ -144,10 +168,7 @@ class Flight:
         self.rapid_fire_tag = 0
         self.afterburner_sound_deadline = 0
         self.damage_alarm = False
-        # Build the initializer first: the PC emulation wraps CPython's
-        # array in MicroPythonArray, which does not implement repetition.
-        # This form works with both the wrapper and MicroPython's array.
-        self.previous_dist = array('h', [0] * W.NOBJ)
+        self.previous_near = bytearray(NOBJ)  # rocks beside the ship
         self.passing_ship = -1
         self.passing_count = 0
         self.flyby_cooldown = 0
@@ -164,7 +185,12 @@ class Flight:
         self.cache = cache
         self.ckbuf = ckbuf
         self.p = [0] * 12               # blit parameters
-        self.order = []
+        # what the drawing functions work on, see wcgfx.py
+        self.view = array('i', [0] * G.VIEW)
+        self.table = array('i', [0] * (NOBJ * TABLE))
+        self.spot = array('i', [0] * 4)
+        self.drawn = []                 # the objects in the table
+        self.sky = None
         M.view_dirs()                   # made once, before the pictures come
         self.cockpit = None
         self.load_cockpit()
@@ -217,7 +243,8 @@ class Flight:
         self.turned = True
         self.fr = 256
         self.bk = 0                     # 256 - fr: how far to step back
-        self.cam = [0] * 9
+        self.cam = array('i', [0] * 9)
+        self.fresh = True               # draw the texts around the window
         self.ex = self.ey = self.ez = 0
         self.set_view(256)
         # frame times, for the 'WC rate' line
@@ -370,6 +397,8 @@ class Flight:
 
     def _service_flight_sounds(self):
         """Queue the turn-based effects driven by the flight state."""
+        if not self.sfx:
+            return
         w = self.w
         p = w.o[0]
         low_shields = w.damage_level() >= 3 and p.sh[0] + p.sh[1] < 10
@@ -383,24 +412,35 @@ class Flight:
             self.damage_alarm = False
         if self.passing_ship >= 0:
             ob = w.o[self.passing_ship]
-            if ob.cls != W.C_SHIP and ob.cls != W.C_CAPITAL:
+            if ob.cls != C_SHIP and ob.cls != C_CAPITAL:
                 self.passing_ship = -1
-        for i in range(1, W.NOBJ):
+        px = p.x
+        py = p.y
+        pz = p.z
+        near = self.previous_near
+        for i in w.live:
             ob = w.o[i]
-            if ob.cls == W.C_NULL:
-                self.previous_dist[i] = 0
+            c = ob.cls
+            if i == 0 or (c != C_ASTEROID and c < C_SHIP):
                 continue
-            dx = ob.x - p.x
-            dy = ob.y - p.y
-            dz = ob.z - p.z
-            distance = M.mag(dx, dy, dz) >> 8
-            if distance > 32767:
-                distance = 32767
-            if ob.cls == W.C_ASTEROID:
-                if distance == 0 and self.previous_dist[i] < 50 and \
-                        not self._sound_source_active(i):
-                    w.sound(6, i)
-            elif ob.cls == W.C_SHIP or ob.cls == W.C_CAPITAL:
+            dx = ob.x - px
+            dy = ob.y - py
+            dz = ob.z - pz
+            if c == C_ASTEROID:
+                # it scrapes along the ship: 0 units away, and less than
+                # 50 the turn before
+                if -12800 < dx < 12800 and -12800 < dy < 12800 and \
+                        -12800 < dz < 12800:
+                    distance = M.mag(dx, dy, dz) >> 8
+                    if distance == 0 and near[i] and \
+                            not self._sound_source_active(i):
+                        w.sound(6, i)
+                    near[i] = distance < 50
+                else:
+                    near[i] = 0
+            elif -0x55A00 < dx < 0x55A00 and -0x55A00 < dy < 0x55A00 and \
+                    -0x55A00 < dz < 0x55A00:
+                distance = M.mag(dx, dy, dz) >> 8
                 if distance < 0x55A:
                     # servicetrack hides objects behind the eye or outside
                     # its view cone. The port evaluates that geometric test
@@ -427,7 +467,6 @@ class Flight:
                             self.passing_count -= 1
                             if self.passing_count <= 0:
                                 self.passing_ship = -1
-            self.previous_dist[i] = distance
 
     def close(self):
         """Release the effects core before the flight module is popped."""
@@ -471,6 +510,22 @@ class Flight:
             self.vx1 = 128; self.vy1 = 112
         self.cx = (self.vx0 + self.vx1) // 2
         self.cy = (self.vy0 + self.vy1) // 2
+        self.window()
+
+    def window(self):
+        """Tell the drawing functions where the space window is."""
+        v = self.view
+        v[4] = self.vx0
+        v[5] = self.vy0
+        v[6] = self.vx1
+        v[7] = self.vy1
+        v[8] = self.cx
+        v[9] = self.cy
+        v[10] = FX
+        v[11] = FY
+        if self.sky is not None:
+            self.sky.set_view((self.vx0, self.vy0, self.vx1, self.vy1,
+                               self.cx, self.cy))
 
     def ship_set_name(self, typ):
         n = self.ship_names.get(typ)
@@ -522,173 +577,157 @@ class Flight:
             self.ey = p.y
             self.ez = p.z
 
-    def draw_object(self, ob):
-        """Project one object and draw it; fills ob.vis / sx / sy."""
-        ob.vis = False
-        em = self.cam
-        g = self.bk
-        dx = (ob.x - ((ob.vx * g) >> 8) - self.ex) >> 8
-        dy = (ob.y - ((ob.vy * g) >> 8) - self.ey) >> 8
-        dz = (ob.z - ((ob.vz * g) >> 8) - self.ez) >> 8
-        if dx > 40000 or dx < -40000 or dz > 40000 or dz < -40000:
-            return
-        vx, vy, vz = M.to_frame(em, dx, dy, dz)
-        if vz < 60:
-            return
-        dist = M.mag(dx, dy, dz)
-        # outside the view cone: skip, unless the object is big enough
-        # to reach into the picture from there (a carrier alongside)
-        if vz * 256 < dist * 0x94 and ob.radius * 3 < dist:
-            return
-        sx = self.cx + FX * vx // vz
-        sy = self.cy + FY * vy // vz     # y points down
-        ob.sx = sx
-        ob.sy = sy
-        ob.dist = dist
+    def draw_object(self, j, vis):
+        """Draw object j of the table, which objects() has put on the
+        screen; vis: its centre is in the window."""
+        v = self.view
+        t = self.table
+        k = j * TABLE
+        ob = self.drawn[j]
         c = ob.cls
         typ = ob.typ
         frame = 0
         flip = 0
         ang = 0
-        if c >= W.C_SHIP:
+        if c >= C_SHIP:
             name = self.ship_set_name(typ)
             frame, flip, ang = M.right_shape(
-                self.T, ob.m, dx, dy, dz, em, 2 if typ == 21 else 0)
-        elif c == W.C_MISSILE:
+                self.T, ob.m, t[k + 10], t[k + 11], t[k + 12], self.cam,
+                2 if typ == 21 else 0)
+        elif c == C_ASTEROID:
+            name = 'fx16.wcs' if typ & 1 == 0 else 'fx17.wcs'
+            # four phases, not eight: the frame cache holds that many, and
+            # every frame it does not hold is read from the flash
+            frame = ((self.w.tick >> 1) + (ob.counter & 3)) % 13
+        elif c == C_PROJECTILE:
+            name = _BOLT_SET.get(typ, 'fx06.wcs')
+        elif c == C_MISSILE:
             name = 'ms.wcs'
             frame, flip, ang = M.right_shape(
-                self.T, ob.m, dx, dy, dz, em, 1)
-        elif c == W.C_PROJECTILE:
-            name = _BOLT_SET.get(typ, 'fx06.wcs')
-        elif c == W.C_EXPLOSION:
-            name = _EXPL_SET[min(4, typ - W.OT_EXPLOSION0)]
+                self.T, ob.m, t[k + 10], t[k + 11], t[k + 12], self.cam, 1)
+        elif c == C_EXPLOSION:
+            name = _EXPL_SET[min(4, typ - OT_EXPLOSION0)]
             frame = ob.turns
-        elif c == W.C_DEBRIS:
+        elif c == C_DEBRIS:
             name, frame, flip = W.debris_shape(ob)
-        elif c == W.C_ASTEROID:
-            name = 'fx16.wcs' if typ & 1 == 0 else 'fx17.wcs'
-            frame = ((self.w.tick >> 1) + ob.counter) % 13
-        elif c == W.C_MINE:
+        elif c == C_MINE:
             name = 'fx15.wcs'
             frame = (self.w.tick >> 2) % 3
         else:
             return
-        # far off screen (the margin grows with the object's projected
-        # size, so a big ship is not dropped while its hull still shows)
-        mg = 100 + FX * ob.radius // vz
-        if sx < self.vx0 - mg or sx > self.vx1 + mg or \
-                sy < self.vy0 - mg or sy > self.vy1 + mg:
-            return
-        ob.vis = self.vx0 <= sx < self.vx1 and self.vy0 <= sy < self.vy1
-        dd = dist - ob.radius
-        if dd < 1:
-            dd = 1
-        sset = self.sset(name)
+        sset = self.sets.get(name)
+        if sset is None:
+            sset = self.sset(name)
         slot = -1
-        w = h = s16 = 0
         if sset and frame < sset.n:
-            w = sset.table[frame * 8 + 4]
-            h = sset.table[frame * 8 + 5]
-            res = sset.res
-            # 16.16 screen scale of the stored frame
-            s16 = ((ob.scale * 40 << 8) // (dd * res)) << 8
-            cap = (32 * 64 << 16) // res
-            if s16 > cap:
-                s16 = cap
-        if (max(w, h) * s16) >> 16 < 2 or s16 < 2048:
-            # too far to resolve: a point of light, nothing to load
-            if ob.vis:
-                col = WHITE if c == W.C_PROJECTILE or c == W.C_EXPLOSION \
-                    else GREY
-                display.setPixel(sx, sy, col)
-            return
-        cache = self.cache
-        slot = cache.get(sset, frame)
-        fb = self.fb
+            v[60] = ob.scale
+            v[61] = sset.res
+            if G.size(v, t, sset.table, j << 8 | frame):
+                cache = self.cache
+                slot = cache.get(sset, frame)
+                if slot < 0:
+                    c = 0               # a grey point
         if slot < 0:
-            if ob.vis:
-                display.setPixel(sx, sy, GREY)
+            # too far to resolve: a point of light, nothing to load
+            if vis:
+                display.setPixel(
+                    t[k + 7], t[k + 8],
+                    WHITE if c == C_PROJECTILE or c == C_EXPLOSION
+                    else GREY)
             return
-        hx = cache.hx[slot]
-        hy = cache.hy[slot]
-        ex = max(hx, w - hx)
-        ey = max(hy, h - hy)
-        rad = ((M.mag(ex, ey, 0) * s16) >> 16) + 2
-        x0 = max(self.vx0, sx - rad)
-        x1 = min(self.vx1, sx + rad + 1)
-        y0 = max(self.vy0, sy - rad)
-        y1 = min(self.vy1, sy + rad + 1)
-        if x0 >= x1 or y0 >= y1:
-            return
-        inv = (1 << 24) // (s16 >> 8)          # 16.16 source step
-        cs = M.icos(ang)
-        sn = M.isin(ang)
-        a = ((inv >> 6) * cs) >> 8
-        b = ((inv >> 6) * sn) >> 8
-        if flip & 1:
-            ua = -a; ub = -b
+        v[65] = cache.hx[slot]
+        v[66] = cache.hy[slot]
+        v[67] = flip
+        if ang:
+            v[68] = M.icos(ang)
+            v[69] = M.isin(ang)
+            draw = G.turn
         else:
-            ua = a; ub = b
-        if flip & 2:
-            va = b; vb = -a
-        else:
-            va = -b; vb = a
-        p = self.p
-        p[0] = sx; p[1] = sy
-        p[2] = (hx << 16) + 0x8000; p[3] = (hy << 16) + 0x8000
-        p[4] = ua; p[5] = ub; p[6] = va; p[7] = vb
-        p[8] = x0; p[9] = y0; p[10] = x1; p[11] = y1
-        G.blit_rs(fb, self.pal, cache.buf[slot], w, h, p)
-        ob.rad = rad
+            v[68] = 16384
+            v[69] = 0
+            draw = G.turn_axis
+        rad = G.place(v, t, j, G.PAR)
+        if rad:
+            draw(self.fb, self.pal, cache.buf[slot], G.PAR)
+            ob.rad = rad
 
     def draw_space(self):
         w = self.w
+        o = w.o
         fb = self.fb
+        cam = self.cam
         G.fill_rows(fb, self.vy0, self.vy1, 0)
         # stars, then the dust; ships are drawn over both
         sk = self.sky
-        p = self.view_target if self.view_target is not None else w.o[0]
-        sk.draw_planets(fb, self.pal, self.cache, self.cam)
-        sk.draw(fb, display, self.cam, self.ex, self.ey, self.ez, p, True)
-        sk.draw(fb, display, self.cam, self.ex, self.ey, self.ez, p, False)
+        me = self.view_target
+        p = o[0] if me is None else me
+        sk.draw_planets(fb, self.pal, self.cache, cam)
+        sk.draw(fb, display, cam, self.ex, self.ey, self.ez, p, True)
+        sk.draw(fb, display, cam, self.ex, self.ey, self.ez, p, False)
+        v = self.view
+        t = self.table
+        drawn = self.drawn
+        # The objects change in a turn. For the pictures in between,
+        # objects() steps back along their velocity.
+        if self.turned or self.fresh or me is not None:
+            del drawn[:]
+            k = 0
+            for i in w.live:
+                if i == 0 and me is None:
+                    continue
+                ob = o[i]
+                drawn.append(ob)
+                t[k] = ob.x
+                t[k + 1] = ob.y
+                t[k + 2] = ob.z
+                t[k + 3] = ob.vx
+                t[k + 4] = ob.vy
+                t[k + 5] = ob.vz
+                t[k + 6] = ob.radius
+                k += TABLE
+        v[0] = self.ex
+        v[1] = self.ey
+        v[2] = self.ez
+        v[3] = self.bk
+        target = o[o[0].target] if w.active(o[0].target) else None
+        if target is not None:
+            target.vis = False
         # far to near
-        order = self.order
-        del order[:]
-        o = w.o
-        ex = self.ex; ez = self.ez; ey = self.ey
-        first = 0 if self.view_target is not None else 1
-        for i in range(first, W.NOBJ):
-            ob = o[i]
-            if ob.cls != W.C_NULL:
-                d = abs(ob.x - ex) + abs(ob.y - ey) + abs(ob.z - ez)
-                order.append((d, i))
+        n = 16 + G.objects(cam, t, v, len(drawn))
+        i = 16
+        while i < n:
+            j = v[i]
+            i += 1
+            if j & 64:
+                j &= 63
+                ob = drawn[j]
+                if ob is target:        # for its brackets
+                    ob.vis = True
+                    ob.sx = t[j * TABLE + 7]
+                    ob.sy = t[j * TABLE + 8]
+                self.draw_object(j, True)
             else:
-                ob.vis = False
-        order.sort()
-        k = len(order) - 1
-        while k >= 0:
-            self.draw_object(o[order[k][1]])
-            k -= 1
+                self.draw_object(j & 63, False)
 
     def _game_over_turn(self):
         w = self.w
         w.tick += 1
-        for i in range(W.NOBJ):
+        for i in range(NOBJ):
             ob = w.o[i]
             c = ob.cls
-            if c == W.C_EXPLOSION:
+            if c == C_EXPLOSION:
                 if not W.animate(ob):
                     w.remove(ob)
-            elif c == W.C_DEBRIS:
+            elif c == C_DEBRIS:
                 ob.counter -= 1
                 if ob.counter < 0:
                     w.remove(ob)
-            elif c >= W.C_SHIP and ob.special == W.SM_DYING:
+            elif c >= C_SHIP and ob.special == SM_DYING:
                 if ob.counter > 0:
                     ob.counter -= 1
                     if ob.counter == 0:
                         w.wreckage(ob)
-            if ob.cls != W.C_NULL or i == 0:
+            if ob.cls != C_NULL or i == 0:
                 ob.x += ob.vx
                 ob.y += ob.vy
                 ob.z += ob.vz
@@ -770,17 +809,15 @@ class Flight:
             return False
         w = self.w
         p = w.o[0]
-        explosion = w.spawn_explosion(p, W.OT_EXPLOSION1, p.scale)
+        explosion = w.spawn_explosion(p, OT_EXPLOSION1, p.scale)
         if explosion is None:
             return False
-        p.special = W.SM_DYING
+        p.special = SM_DYING
         p.counter = 8
         self.view_target = p
         self.vx0 = 0; self.vy0 = 0; self.vx1 = 128; self.vy1 = 112
         self.cx = 64; self.cy = 56
-        sk = self.sky
-        sk.vx0 = 0; sk.vy0 = 0; sk.vx1 = 128; sk.vy1 = 112
-        sk.cx = 64; sk.cy = 56
+        self.window()
         display.fill(0)
         self._game_over_camera(True)
         self.bk = 0
@@ -820,12 +857,6 @@ class Flight:
         return True
 
     # --- instruments -----------------------------------------------------------
-    def bar(self, x, y, w, h, val, full, col):
-        display.drawFilledRectangle(x, y, w, h, 0x18E3)
-        if full > 0 and val > 0:
-            n = min(w, max(1, val * w // full))
-            display.drawFilledRectangle(x, y, n, h, col)
-
     def level_colour(self, val, full):
         if full <= 0 or val * 3 < full:
             return RED
@@ -836,38 +867,38 @@ class Flight:
     def draw_radar(self, cx, cy, rx, ry):
         w = self.w
         p = w.o[0]
-        m = self.cam
+        fb = self.fb
+        cam = self.cam
         o = w.o
-        for i in range(1, W.NOBJ):
+        v = self.view
+        v[12] = cx
+        v[13] = cy
+        v[14] = rx
+        v[15] = ry
+        s = self.spot
+        x = p.x
+        y = p.y
+        z = p.z
+        for i in w.live:
             ob = o[i]
             c = ob.cls
-            if c < W.C_MISSILE:
+            if c < C_MISSILE or i == 0:
                 continue
-            dx = (ob.x - p.x) >> 8
-            dy = (ob.y - p.y) >> 8
-            dz = (ob.z - p.z) >> 8
-            lx, ly, lz = M.to_frame(m, dx, dy, dz)
-            # centre = dead ahead, rim = dead astern
-            pl = M.mag(lx, ly, 0)
-            off = M.mag(pl, lz, 0)
-            if off == 0:
-                continue
-            ang = int(acos(max(-1.0, min(1.0, lz / off))) * 57.3)
-            if pl == 0:
-                pl = 1
-            x = cx + (lx * ang * rx) // (pl * 180)
-            y = cy + (ly * ang * ry) // (pl * 180)
-            if c == W.C_MISSILE:
+            if c == C_MISSILE:
                 col = YELLOW
             elif i == p.target and (w.tick & 2):
                 col = WHITE
-            elif ob.side == W.SIDE_KILRATHI:
+            elif ob.side == SIDE_KILRATHI:
                 col = RED
-            elif c == W.C_CAPITAL:
+            elif c == C_CAPITAL:
                 col = GREY
             else:
                 col = BLUE
-            display.setPixel(x, y, col)
+            s[0] = (ob.x - x) >> 8
+            s[1] = (ob.y - y) >> 8
+            s[2] = (ob.z - z) >> 8
+            s[3] = col
+            G.blip(fb, cam, v, s)
 
     def draw_cockpit(self):
         w = self.w
@@ -885,7 +916,7 @@ class Flight:
         display.drawLine(cx, cy + 2, cx, cy + 5, col)
         if tg is not None and tg.vis:
             r = min(18, max(4, getattr(tg, 'rad', 6)))
-            c2 = RED if tg.side == W.SIDE_KILRATHI else BLUE
+            c2 = RED if tg.side == SIDE_KILRATHI else BLUE
             x = tg.sx; y = tg.sy
             for sx_, sy_ in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
                 bx = x + sx_ * r
@@ -939,24 +970,32 @@ class Flight:
                           GREY)
             else:
                 self.draw_status(tg, rx0 + 26, ry0 - 1, 22)
+        if self.cockpit is not None and not (self.turned or self.fresh):
+            # The bars above and below the picture change with the turns.
+            # In between they are still on the screen: nothing draws over
+            # them, and the display keeps what was drawn.
+            if self.arcade is not None:
+                self.draw_arcade(False)
+            return
         # bottom bar
         y = 113
         display.drawFilledRectangle(0, 112, 128, 16, 0)
         font.draw(fb, b'SET ' + num((p.speed >> 8) * 10), 1, y, GREEN)
         kps = (M.mag(p.vx, p.vy, p.vz) >> 8) * 10
         font.draw(fb, b'KPS ' + num(kps), 44, y,
-                  ORANGE if p.special == W.SM_AFTERBURNER else GREEN)
+                  ORANGE if p.special == SM_AFTERBURNER else GREEN)
         nm = w.missile_count(p)
         font.draw(fb, b'MSL ' + num(nm), 92, y, YELLOW if nm else DGREY)
         y = 121
         font.draw(fb, b'GUN', 1, y, GREY)
-        self.bar(18, y + 1, 24, 4, p.energy, 100, BLUE)
+        rect = display.drawFilledRectangle
+        G.bar(rect, 18, y + 1, 24, 4, p.energy, 100, BLUE)
         font.draw(fb, b'FUEL', 46, y, GREY)
-        self.bar(66, y + 1, 22, 4, max(0, p.fuel),
-                 T[D.T_LIFETIME][p.typ], ORANGE)
+        G.bar(rect, 66, y + 1, 22, 4, max(0, p.fuel),
+              T[D.T_LIFETIME][p.typ], ORANGE)
         if w.landing_ok:
             font.draw(fb, b'LAND', 96, y, GREEN)
-        elif w.autopilot_ok() == 0 and (w.tick & 8):
+        elif (w.tick & 8) and w.autopilot_ok() == 0:
             font.draw(fb, b'AUTO', 96, y, WHITE)
         # top bar: radio and status messages
         if self.cockpit is not None:
@@ -983,14 +1022,13 @@ class Flight:
         if self.arcade is not None:
             self.draw_arcade()
 
-    def draw_arcade(self):
+    def draw_arcade(self, bar=True):
         a = self.arcade
-        if a is None:
-            return
         fb = self.fb
-        display.drawFilledRectangle(0, 0, 128, PIC_Y, 0)
-        self.font.draw(fb, a.score_line, 1, 1, YELLOW)
-        self.font.draw(fb, a.time_line, 1, 8, GREEN)
+        if bar:
+            display.drawFilledRectangle(0, 0, 128, PIC_Y, 0)
+            self.font.draw(fb, a.score_line, 1, 1, YELLOW)
+            self.font.draw(fb, a.time_line, 1, 8, GREEN)
         if a.countdown:
             line = a.mission_line if self.w.wave == -1 else a.wave_line
             ui.small.centre(fb, line, 48, WHITE)
@@ -1001,19 +1039,24 @@ class Flight:
         f = self.T.f
         t = ob.typ
         lc = self.level_colour
+        bar = G.bar
+        rect = display.drawFilledRectangle
+        sh = ob.sh
+        ar = ob.ar
         bw = w - 4
-        # fore shield / front armour / rear armour / aft shield
-        self.bar(x + 2, y + 1, bw, 2, ob.sh[0], f[D.T_SHIELD_F][t], BLUE)
-        self.bar(x + 2, y + 5, bw, 3, ob.ar[0], f[D.T_ARMOR_F][t],
-                 lc(ob.ar[0], f[D.T_ARMOR_F][t]))
         half = bw // 2 - 1
-        self.bar(x + 2, y + 9, half, 3, ob.ar[2], f[D.T_ARMOR_L][t],
-                 lc(ob.ar[2], f[D.T_ARMOR_L][t]))
-        self.bar(x + 4 + half, y + 9, half, 3, ob.ar[3], f[D.T_ARMOR_RT][t],
-                 lc(ob.ar[3], f[D.T_ARMOR_RT][t]))
-        self.bar(x + 2, y + 13, bw, 3, ob.ar[1], f[D.T_ARMOR_R][t],
-                 lc(ob.ar[1], f[D.T_ARMOR_R][t]))
-        self.bar(x + 2, y + 18, bw, 2, ob.sh[1], f[D.T_SHIELD_A][t], BLUE)
+        x += 2
+        # fore shield / front armour / rear armour / aft shield
+        bar(rect, x, y + 1, bw, 2, sh[0], f[D.T_SHIELD_F][t], BLUE)
+        k = f[D.T_ARMOR_F][t]
+        bar(rect, x, y + 5, bw, 3, ar[0], k, lc(ar[0], k))
+        k = f[D.T_ARMOR_L][t]
+        bar(rect, x, y + 9, half, 3, ar[2], k, lc(ar[2], k))
+        k = f[D.T_ARMOR_RT][t]
+        bar(rect, x + 2 + half, y + 9, half, 3, ar[3], k, lc(ar[3], k))
+        k = f[D.T_ARMOR_R][t]
+        bar(rect, x, y + 13, bw, 3, ar[1], k, lc(ar[1], k))
+        bar(rect, x, y + 18, bw, 2, sh[1], f[D.T_SHIELD_A][t], BLUE)
 
     def pilot_hand_pose(self):
         """determine_pilot_hand (cockpt.c:2634-2662): the pose of the
@@ -1098,11 +1141,11 @@ class Flight:
         o = w.o
         start = p.target if p.target > 0 else 0
         for want_enemy in (True, False):
-            for k in range(1, W.NSHIP):
-                i = (start + k - 1) % (W.NSHIP - 1) + 1
+            for k in range(1, NSHIP):
+                i = (start + k - 1) % (NSHIP - 1) + 1
                 ob = o[i]
-                if ob.cls >= W.C_SHIP and ob.special != W.SM_DYING and \
-                        (ob.side == W.SIDE_KILRATHI) == want_enemy:
+                if ob.cls >= C_SHIP and ob.special != SM_DYING and \
+                        (ob.side == SIDE_KILRATHI) == want_enemy:
                     if i != p.target or not want_enemy:
                         p.target = i
                         w.say(b'Target: ' + self.T.names[ob.typ], WHITE)
@@ -1117,10 +1160,10 @@ class Flight:
             return
         best = -1
         bf = -200
-        for i in range(1, W.NSHIP):
+        for i in range(1, NSHIP):
             ob = w.o[i]
-            if ob.cls >= W.C_SHIP and ob.side == W.SIDE_KILRATHI and \
-                    ob.special != W.SM_DYING:
+            if ob.cls >= C_SHIP and ob.side == SIDE_KILRATHI and \
+                    ob.special != SM_DYING:
                 w.ship_vs_ship(p, ob)
                 if w.FACE > bf:
                     bf = w.FACE
@@ -1150,11 +1193,11 @@ class Flight:
                 h = w.in_hazard()
                 w.say(b'Autopilot stopped: ' +
                       (b'mines' if h is not None and
-                       h[4] == W.OT_MINE_FIELD else b'asteroids') +
+                       h[4] == OT_MINE_FIELD else b'asteroids') +
                       b' ahead', RED)
 
     def cache_flush_view(self):
-        for i in range(W.NOBJ):
+        for i in self.w.live:
             self.w.o[i].vis = False
 
     def latch(self):
@@ -1288,14 +1331,14 @@ class Flight:
                 # your_afterburner: eight turns initially, then a two-turn
                 # continuation.  While the timer is above two the reference
                 # returns before both fire_afterburner and its sound.
-                if p.special != W.SM_AFTERBURNER or p.abtimer == 0:
+                if p.special != SM_AFTERBURNER or p.abtimer == 0:
                     time = 8
                 elif p.abtimer > 2:
                     time = 0
                 else:
                     time = 2
                 if time:
-                    p.special = W.SM_AFTERBURNER
+                    p.special = SM_AFTERBURNER
                     p.abtimer = time
                     if w.tick + 6 < self.afterburner_sound_deadline:
                         self.afterburner_sound_deadline = 0
@@ -1310,7 +1353,7 @@ class Flight:
             # EJECT by button, straight out as ThumbCommander's EJECT
             # key does; the flight computer's EJECT keeps its confirm
             # (pause() below).
-            w.result = W.R_EJECTED
+            w.result = R_EJECTED
         if fire:
             w.fire_guns(p)
         self.auto_target()
@@ -1356,10 +1399,10 @@ class Flight:
             if self.arcade is not None and w.result == 0:
                 event = self.arcade.turn()
                 if event == 4:
-                    w.result = W.R_DEAD
+                    w.result = R_DEAD
                 elif event == 1:
                     if w.wave == -1:
-                        w.result = W.R_LANDED
+                        w.result = R_LANDED
                     else:
                         self.arcade.wave += 1
             self._service_flight_sounds()
@@ -1384,6 +1427,7 @@ class Flight:
             self._service_arcade_music()
         self.set_view(min(256, late * 256 // ms) if PACE else 256)
         self.draw()
+        self.fresh = False
         self.pictures += 1
         return w.result
 
@@ -1415,10 +1459,11 @@ class Flight:
             elif sel == 3:
                 self.draw()
                 if ui.menu(b'END SIMULATOR?', [b'No', b'Yes'], 0, True) == 1:
-                    return W.R_ABORT
+                    return R_ABORT
 
     def pause(self):
         """In-flight computer. Returns a flight result (0 = keep flying)."""
+        self.fresh = True               # the menus draw over everything
         if self.arcade is not None:
             return self.training_pause()
         w = self.w
@@ -1444,9 +1489,9 @@ class Flight:
                 if self.comm():
                     return 0
             elif sel == 4:
-                self.select_weapons(W.C_PROJECTILE, b'GUNS')
+                self.select_weapons(C_PROJECTILE, b'GUNS')
             elif sel == 5:
-                self.select_weapons(W.C_MISSILE, b'MISSILES')
+                self.select_weapons(C_MISSILE, b'MISSILES')
             elif sel == 6:
                 self.opts['cockpit'] = 0 if self.opts.get('cockpit', 1) else 1
                 self.load_cockpit()
@@ -1455,12 +1500,12 @@ class Flight:
             elif sel == 8:
                 self.draw()
                 if ui.menu(b'EJECT?', [b'No', b'Yes, eject'], 0, True) == 1:
-                    return W.R_EJECTED
+                    return R_EJECTED
             elif sel == 9:
                 self.draw()
                 if ui.menu(b'ABORT?', [b'No', b'Yes, give up'], 0,
                            True) == 1:
-                    return W.R_ABORT
+                    return R_ABORT
 
     def toggle_music(self):
         """The option 'flight music', from within the flight. The player
@@ -1546,7 +1591,7 @@ class Flight:
             if k < 0:
                 return
             wpn = p.weapons[idx[k]]
-            if cls == W.C_MISSILE:
+            if cls == C_MISSILE:
                 # the chosen type becomes the next one off the rail
                 for j in idx:
                     p.weapons[j][2] = 0 if p.weapons[j][0] == wpn[0] else 1

@@ -129,12 +129,17 @@ CAMPAIGN_FRAMES = (0, 2, 3)    # ti4.wcs button of each campaign: the set
                                # Options, Exit, so campaigns 1 and 2 skip
                                # frame 1, which says "Continue Campaign"
 def gc_pace():
-    """Collect whenever half of the free heap has been used up again,
-    instead of only when it is full: garbage then never spreads over
-    the whole heap, and what stays free stays in larger pieces."""
+    """Collect before garbage has spread over the whole heap, so that what
+    stays free stays in larger pieces.
+
+    The threshold counts every block handed out, also those that come back
+    at once: the variables of each larger Python function that is called.
+    Of what a flight asks for, at most a fifth is garbage, so twice the
+    free heap is counted when two fifths of it are used up. (Half the free
+    heap, as it was before, meant 40 collections a second.)"""
     try:
         from gc import threshold
-        threshold(max(4096, mem_free() // 2))
+        threshold(max(4096, mem_free() * 2))
     except (ImportError, AttributeError):
         pass                        # the PC emulation has no such call
 

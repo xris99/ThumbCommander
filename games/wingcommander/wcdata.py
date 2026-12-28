@@ -310,6 +310,7 @@ class FrameCache:
         self.hy = array('h', [0] * n)
         self.res = bytearray(n)
         self.clock = 0
+        self.map = {}
 
     def reset(self):
         """Forget every frame (a new flight numbers its sets afresh)."""
@@ -317,6 +318,7 @@ class FrameCache:
             self.key[i] = -1
             self.age[i] = 0
         self.clock = 0
+        self.map.clear()
 
     @micropython.native
     def get(self, sset, frame):
@@ -325,6 +327,10 @@ class FrameCache:
         keys = self.key
         self.clock += 1
         n = len(keys)
+        slot = self.map.get(key, -1)
+        if 0 <= slot < n and keys[slot] == key:
+            self.age[slot] = self.clock
+            return slot
         i = 0
         while i < n:
             if keys[i] == key:
@@ -352,7 +358,11 @@ class FrameCache:
                 best = i
             i += 1
         sset.read(off, self.view[best][0:size])
+        old_key = keys[best]
+        if old_key >= 0 and self.map.get(old_key) == best:
+            del self.map[old_key]
         keys[best] = key
+        self.map[key] = best
         self.age[best] = self.clock
         self.w[best] = w
         self.h[best] = h
@@ -377,11 +387,7 @@ class Font:
         return w
 
     def draw(self, fb, text, x, y, col):
-        d = self.data
-        g = wcgfx.glyph
-        for ch in text:
-            x += g(fb, d, ch, x, y, col)
-        return x
+        return wcgfx.text(fb, self.data, text, len(text), x, y, col)
 
     def centre(self, fb, text, y, col):
         self.draw(fb, text, (128 - self.width(text)) // 2, y, col)

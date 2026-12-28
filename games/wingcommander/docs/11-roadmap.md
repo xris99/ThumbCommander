@@ -97,11 +97,45 @@ rules. The difficulty has never been tuned against the original.
 
 ## 11.3 Open: speed
 
-With music the ThumbyColor draws 19 pictures a second (log of 2026-12-27;
-the cap is 25) and makes 9.3 to 9.7 of the 10 turns. The builds without
-any sound reached 24, at 300 MHz instead of 250.
+With music the ThumbyColor drew 19 pictures a second (log of 2026-12-27;
+the cap is 25) and made 9.3 to 9.7 of the 10 turns. The builds without
+any sound reached 24, at 300 MHz instead of 250. Later builds were slower,
+even with few ships in sight.
 
-- Not measured: a fight with six ships or a capital ship close by.
+Counting on the PC what the flight executes and allocates pointed at two
+causes. **Collections**: `gc.threshold` counts every block handed out, and
+MicroPython takes a block for the variables of each larger function that is
+called. With the old threshold that was a collection every 13 KB, 35 to 60 a
+second, and only a third of it was garbage. **Many small calls**: vector
+lengths and angles in floating point, 16 bytes of garbage each, a dozen
+calls for each object, star and speck of dust.
+
+Since 2026-12-28 (calculated, not measured on a device):
+
+| | a turn, ms | a picture without its pixels, ms | asked for, KB a second |
+|---|---|---|---|
+| 5 ships | 5.1 -> 2.9 | 8.5 -> 2.8 | 490 -> 170 |
+| 7 ships, 20 rocks | 7.2 -> 3.6 | 10.4 -> 3.5 | 620 -> 160 |
+| 9 ships, shots, explosions | 11 -> 7 | 12.3 -> 4.5 | 830 -> 280 |
+
+Collections: 3 to 5 a second (12.2, rule 6). The changes:
+
+- what is done for every object, star and speck is in `wcasm.py`
+  (4 KB): lengths, angles, the choice of a ship's view, the projection and
+  the sorting of all objects, scaling, radar, stars, dust, letters;
+- `World.live` lists the used slots; the loops of a turn no longer visit
+  all 44;
+- `collide` and `prevent_collision` ask `near()`, which compares places
+  only, before they look at a pair;
+- the bars above and below the cockpit picture are drawn with the turns,
+  not with every picture;
+- rocks tumble in 4 phases instead of 8, so the frame cache holds them:
+  half as many reads from the flash;
+- numbers of `world.py` are `const` in the files that use them often, and
+  lines, rectangles and pixels go straight to the frame buffer.
+
+Open: the same on a device. `mpremote run tool/flight_check.py` measures
+the three cases, and the `WC rate` line shows a real flight.
 
 ## 11.4 Open: checks nobody has made
 
@@ -118,7 +152,7 @@ any sound reached 24, at 300 MHz instead of 250.
 | Risk | Why it matters | What to do |
 |------|----------------|------------|
 | RAM in flight | 27 KB were free with music before planets were added (12.1). The radio with its portraits comes on top | draw through the frame cache, read lines by `seek`; 12.6 lists the levers |
-| Picture rate | 19 of 25 (11.3) | measure before and after every package that draws or runs in flight |
+| Picture rate | 19 of 25 in the last log, not measured since the work of 11.3 | measure before and after every package that draws or runs in flight |
 | Flash | assets 5.2 MB of 16 MB, which all games share; what is missing adds about 0.5 MB | convert only the frames in use |
 | Pictures nobody has looked at | several entries of table 2.4 are inferred from the code | export and view them first |
 

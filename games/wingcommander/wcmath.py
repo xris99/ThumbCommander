@@ -7,16 +7,29 @@
 #   * angles are whole degrees;
 #   * positions and velocities are 24.8 fixed point world units;
 #   * an orientation is three unit vectors (right, up, forward). They are
-#     kept here as one flat list of nine ints with 14 fractional bits:
+#     kept here as one array('i') of nine with 14 fractional bits, made
+#     with matrix() - the assembler functions read it, so no list:
 #         m = [rx, ry, rz,  ux, uy, uz,  fx, fy, fz]
 #     (the original uses 8 bits and re-normalises every turn; 14 bits
 #     keep every product inside a MicroPython small int).
 #
 # Everything is plain integer code so the simulation allocates nothing
 # per call except where a result tuple is returned.
+#
+# What is called most is in wcasm.py (on the PC in wcpix.py):
+#   mag(x, y, z)            the length of a vector
+#   fix(m)                  fix_objects_ijk: right angles, unit vectors again
+#   thrust(m, v, s, a)      a turn's change of the velocity v
+#   near(things, i, n, one) the next thing within reach
+#   degrees(y, x, TAN)      atan2 in whole degrees
 
 from array import array
-from math import sin, pi, atan2, sqrt
+from math import sin, tan, pi
+import sys
+if sys.implementation.name == 'cpython':
+    from wcpix import mag, fix, thrust, near, degrees, shape    # noqa: F401
+else:
+    from wcasm import mag, fix, thrust, near, degrees, shape    # noqa: F401
 
 ONE = 16384
 R = 0
@@ -32,6 +45,11 @@ def isin(a):
 
 def icos(a):
     return SIN[(a + 90) % 360]
+
+
+def matrix():
+    """A new orientation: nothing turned."""
+    return array('i', (ONE, 0, 0, 0, ONE, 0, 0, 0, ONE))
 
 
 def identity(m):
@@ -100,43 +118,9 @@ def roll(m, deg):
     _rot(m, R, U, deg)
 
 
-@micropython.native
-def fix(m):
-    """fix_objects_ijk: re-orthonormalise (right = up x forward, ...)."""
-    ux = m[3]; uy = m[4]; uz = m[5]
-    fx = m[6]; fy = m[7]; fz = m[8]
-    rx = (uy * fz - uz * fy) >> 14
-    ry = (uz * fx - ux * fz) >> 14
-    rz = (ux * fy - uy * fx) >> 14
-    ux = (fy * rz - fz * ry) >> 14
-    uy = (fz * rx - fx * rz) >> 14
-    uz = (fx * ry - fy * rx) >> 14
-    n = sqrt(rx * rx + ry * ry + rz * rz)
-    if n > 0:
-        n = 16384 / n
-        m[0] = int(rx * n); m[1] = int(ry * n); m[2] = int(rz * n)
-    n = sqrt(ux * ux + uy * uy + uz * uz)
-    if n > 0:
-        n = 16384 / n
-        m[3] = int(ux * n); m[4] = int(uy * n); m[5] = int(uz * n)
-    n = sqrt(fx * fx + fy * fy + fz * fz)
-    if n > 0:
-        n = 16384 / n
-        m[6] = int(fx * n); m[7] = int(fy * n); m[8] = int(fz * n)
-
-
 def copy(src, dst):
     for i in range(9):
         dst[i] = src[i]
-
-
-@micropython.native
-def mag(x, y, z):
-    """Vector length; float sqrt keeps the squares out of big ints."""
-    x = x * 1.0
-    y = y * 1.0
-    z = z * 1.0
-    return int(sqrt(x * x + y * y + z * z))
 
 
 @micropython.native
@@ -153,23 +137,19 @@ def to_frame(m, x, y, z):
             (x * m[6] + y * m[7] + z * m[8]) >> 14)
 
 
+# tangents of 0.5, 1.5 ... 44.5 degrees x 32768, and an end for the search
+TAN = array('i', [int(tan((i + 0.5) * pi / 180) * 32768 + 0.5)
+                  for i in range(45)] + [1 << 30])
+
+
 def spherical(x, y, z):
     """rectangular_to_spherical -> (yaw, pitch) in degrees. yaw is
     positive to the right, pitch is positive above the horizon and
     negative below it (y points down; the original computes
     acos(y / r) - 90)."""
-    planar = sqrt(x * 1.0 * x + z * 1.0 * z)
-    if planar == 0 and y == 0:
-        return 0, 0
-    return (int(round(atan2(x, z) * 57.29578)),
-            -int(round(atan2(y, planar) * 57.29578)))
-
-
-def angle_cw(px, py):
-    """Clockwise screen angle (degrees, 0..359) of the vector (px, py)."""
-    if px == 0 and py == 0:
-        return 0
-    return int(round(atan2(px, py) * 57.29578)) % 360
+    # (x 16: mag() cuts off what is behind the point)
+    return (degrees(x, z, TAN),
+            -degrees(y * 16, mag(x * 16, 0, z * 16), TAN))
 
 
 def wrap(deg):
@@ -190,7 +170,7 @@ def view_dirs():
     global _dirs
     if _dirs is None:
         d = array('h', [0] * 372)
-        m = [0] * 9
+        m = matrix()
         for i in range(62):
             identity(m)
             if i == 0:
@@ -206,6 +186,9 @@ def view_dirs():
     return _dirs
 
 
+_eye = array('i', [0] * 6)      # for shape()
+
+
 def right_shape(T, m, dx, dy, dz, em, table):
     """get_right_shape (geom.c): what an eye with the matrix em sees of an
     object with the matrix m that lies at (dx, dy, dz) from it. Returns
@@ -216,25 +199,16 @@ def right_shape(T, m, dx, dy, dz, em, table):
     is only right together with a screen y that grows with the y of the
     eye's frame: seen from above (the eye at a negative y of the ship)
     come the views with the cockpit, from below those of the belly."""
-    x, y, z = to_frame(m, -dx, -dy, -dz)
-    yw, pt = spherical(x, y, z)
-    # the nearest of the 7 bands and 12 sectors, 30 degrees each; a half
-    # goes to the one nearer the middle, as in the original
-    band = 3 + (pt + 14) // 30 if pt >= 0 else 3 - (14 - pt) // 30
-    if band <= 0:
-        i = 0
-    elif band >= 6:
-        i = 61
-    else:
-        k = (yw + 14) // 30 if yw >= 0 else -((14 - yw) // 30)
-        i = band * 12 - 11 + (-k) % 12
-    # the eye's up row against that direction's own right and up
-    x, y, z = to_frame(m, em[3], em[4], em[5])
-    d = view_dirs()
-    k = i * 6
-    a = -angle_cw((x * d[k] + y * d[k + 1] + z * d[k + 2]) >> 8,
-                  (x * d[k + 3] + y * d[k + 4] + z * d[k + 5]) >> 8)
-    i += table * 62
+    e = _eye
+    e[0] = dx
+    e[1] = dy
+    e[2] = dz
+    e[3] = em[3]
+    e[4] = em[4]
+    e[5] = em[5]
+    k = shape(m, e, _dirs or view_dirs(), TAN)
+    a = -(k & 1023)
+    i = (k >> 10) + table * 62
     f = T.dir_frame[i]
     if f == 0:                          # these two are stored nose left
         a += 90

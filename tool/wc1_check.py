@@ -64,6 +64,45 @@ def guard_lite(W):
     W.Lite.__setattr__ = guarded
 
 
+def check_numbers(D, W, fl):
+    """ai.py and flight.py hold numbers of world.py as constants of their own,
+    because a constant costs nothing on the device. Are they still the
+    same? And does World.live list the used slots, in order, whatever
+    comes and goes? Returns an error text or None."""
+    import ast
+    for name in ('ai.py', 'flight.py'):
+        with open(os.path.join(GAME_DIR, name)) as f:
+            tree = ast.parse(f.read())
+        n = 0
+        for st in tree.body:
+            if isinstance(st, ast.Assign) and isinstance(st.value, ast.Call) \
+                    and getattr(st.value.func, 'id', '') == 'const':
+                what = st.targets[0].id
+                if hasattr(W, what):
+                    n += 1
+                    if getattr(W, what) != ast.literal_eval(st.value.args[0]):
+                        return '%s in %s is not that of world.py' % (
+                            what, name)
+        if n < 10:
+            return 'no numbers of world.py in ' + name
+    import flight
+    if flight.TABLE != flight.G.TABLE or flight.NOBJ > 44:
+        return 'flight.py and wcgfx.py differ about the table of objects'
+    rnd = random.Random(3)
+    w = fl.w
+    for _ in range(400):
+        w.update()
+        w.result = 0
+        i = rnd.randrange(1, W.NOBJ)
+        if rnd.random() < 0.5 and w.o[i].cls != W.C_NULL:
+            w.remove(w.o[i])
+        elif rnd.random() < 0.5:
+            w.set_objects_data(w.o[i], W.OT_EXPLOSION1, 0)
+        if w.live != [ob.i for ob in w.o if ob.cls != W.C_NULL]:
+            return 'World.live has %r' % w.live
+    return None
+
+
 def check_headings(M, T):
     """Does the picture of a ship point where the ship is heading? The eye
     and the ship get random attitudes; the nose of the stored view that
@@ -75,10 +114,9 @@ def check_headings(M, T):
     dirs = M.view_dirs()
     near = n = 0
     for _ in range(4000):
-        m = [0] * 9
-        em = [0] * 9
+        m = M.matrix()
+        em = M.matrix()
         for q in (m, em):
-            M.identity(q)
             M.yaw(q, rnd.randrange(360))
             M.pitch(q, rnd.randint(-90, 90))
             M.roll(q, rnd.randrange(360))
@@ -121,8 +159,10 @@ def check_escort(W, fl):
     s = w.find_ship(w.o[0].mtarget)
     if s < 1 or w.o[s].cls != W.C_CAPITAL:
         return 'the transport is not in the world'
+    w.o[0].target = s                   # the flight tells it of the target
     fl.set_view(256)
     fl.draw()
+    w.o[0].target = -1
     if not w.o[s].vis:
         return 'the transport is not on the screen at the start'
     for _ in range(3000):
@@ -228,7 +268,7 @@ def check_music(W, ai, flight, fl):
     t.objective = ai.O_ENGAGE
     t.mtype = W.MT_PATROL
     t.target = 0
-    t.m[:] = p.m
+    W.M.copy(p.m, t.m)
     for i in range(3):
         setattr(t, 'xyz'[i], getattr(p, 'xyz'[i]) - (p.m[6 + i] * 2000 >> 6))
     asked = []
@@ -617,6 +657,44 @@ def check_planets(D, T, A, fonts, pal, campaign, flight, M):
     return None
 
 
+def check_cache(D):
+    try:
+        import struct
+
+        class S:
+            uid = 42
+            n = 20
+            res = 64
+
+            def __init__(self):
+                self.table = b''.join(
+                    struct.pack('<IBBbb', i + 1, 1, 1, 0, 0)
+                    for i in range(self.n))
+
+            def read(self, off, view):
+                view[:] = bytes([off]) * len(view)
+
+        s = S()
+        cache = D.FrameCache()
+        first = cache.get(s, 3)
+        if first < 0 or cache.get(s, 3) != first:
+            return 'frame cache lookup is not stable'
+        for i in range(20):
+            cache.get(s, i)
+        for i, key in enumerate(cache.key):
+            if key >= 0 and (cache.map.get(key) != i or
+                             cache.buf[i][0] != (key % 256) + 1):
+                return 'frame cache map or pixels are wrong'
+        if len(cache.map) != sum(k >= 0 for k in cache.key):
+            return 'frame cache map has stale entries'
+        cache.reset()
+        if cache.map or any(k >= 0 for k in cache.key):
+            return 'frame cache reset did not clear the map'
+        return None
+    except Exception as exc:
+        return '%s: %s' % (type(exc).__name__, exc)
+
+
 def check_asteroids(D, T, A, campaign, W):
     try:
         cases = ((0, 1, 0, 10, 3, 0, 3),
@@ -937,6 +1015,10 @@ def main():
     print('asteroid density:', err or 'ok')
     if err:
         failed += 1
+    err = check_cache(D)
+    print('frame cache map:', err or 'ok')
+    if err:
+        failed += 1
     share = check_headings(M, T)
     print('sprites that point where the ship is heading: %.1f %%' %
           (share * 100))
@@ -979,6 +1061,12 @@ def main():
         failed += 1
     tables, err = check_bar(D, A, campaign, there)
     print('pilots offered in the bar: %d: %s' % (tables, err or 'ok'))
+    if err:
+        failed += 1
+    err = check_numbers(D, W, flight.Flight(
+        T, A, fonts, pal, campaign.State(A), D.Mission(0, 2, 0),
+        {'cockpit': 0}))
+    print('constants and the list of objects:', err or 'ok')
     if err:
         failed += 1
     err = check_blows(D, W, flight.Flight(

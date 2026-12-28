@@ -469,8 +469,7 @@ class _Eye:
     24.8 like world.py's objects; rp / ry / rr are degrees per turn."""
 
     def __init__(self):
-        self.m = [0] * 9
-        M.identity(self.m)
+        self.m = M.matrix()
         self.x = self.y = self.z = 0
         self.vx = self.vy = self.vz = 0
         self.rp = self.ry = self.rr = 0
@@ -911,7 +910,7 @@ def _match_ship_to_eye():
     active field's centre becomes the eye's position."""
     global ref_speed
     p = w.o[0]
-    p.m[:] = e.m
+    M.copy(e.m, p.m)
     p.x, p.y, p.z = e.x, e.y, e.z
     ref_speed = 100
     p.vx = (p.m[6] * (100 << 8)) >> 14

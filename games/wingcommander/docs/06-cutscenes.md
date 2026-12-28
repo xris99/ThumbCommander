@@ -762,6 +762,7 @@ it. On the PC the assets remain single files. The intro also holds its
 sets in memory (`SpriteSet.hold`, 73 KB).
 
 **Pixels.** The loops of `wcgfx.py` are in assembler (`wcasm.py`), about 9
-cycles a pixel for the cockpit instead of some 90. `wcpix.py` holds the
-same loops for the PC. `tool/wc1_asm.py` compares the two without a device;
-run it after every change to either.
+cycles a pixel for the cockpit instead of some 90; so is the arithmetic for
+ships, stars and dust (11.3). `wcpix.py` holds the same functions for the
+PC. `tool/wc1_asm.py` runs both without a device and compares them; run it
+after every change to either.

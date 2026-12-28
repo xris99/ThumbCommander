@@ -174,9 +174,8 @@ GAMES = {
                        'wcaudio.py', 'wcmusic.py', 'wcsfx.py',
                        'wctune.py',
                        'wcfm.py', 'wcout.py',
-                       # pixel loops; if wcasm.py ever fails to compile,
-                       # leave it out: wcpix.py does the same, slower
-                       'wcasm.py', 'wcpix.py'],
+                       # assembler; wcpix.py is the PC's version of it
+                       'wcasm.py'],
             'thumbycolor': ['manifest.txt', 'icon.bmp'],
         },
     },

@@ -362,11 +362,20 @@ The top of `MainGame.py` has it in short.
    scene: `TITLE_ROOM`, `SCENE_ROOM` in `MainGame.py`, `MUSIC_ROOM` and
    `AUDIO_ROOM` in `flight.py`. Otherwise the log says so and the scene
    runs without.
-6. **Collect early.** `gc_pace()` sets `gc.threshold` at flight start so a
-   collection runs whenever half of the free heap has been used up, instead
-   of when the heap is full; the title does the same with a quarter.
+6. **Collect early, but not all the time.** `gc_pace()` sets `gc.threshold`
+   at flight start, so a collection runs before the heap is full of garbage
+   and what stays free stays in larger pieces; the title does the same with
+   a quarter of it. The threshold counts every block handed out, also those
+   that come back at once, like the variables of a larger function, and in a
+   flight those are more than four fifths. So it stands at twice the free
+   heap; half of it, as before, meant 35 to 60 collections a second (11.3).
    MicroPython has no reference counting: what is dropped is free only
    after a collection.
+7. **Code is memory too.** Compiled Python takes about 2 bytes of the heap
+   for a step, viper about 5, assembler 2 to 4 for an instruction. The
+   first version of the work in 11.3 was in viper and took 12 KB, more than
+   the music may cost; in assembler the flight's code is no larger than
+   before (estimates).
 
 What it saved against the first version:
 

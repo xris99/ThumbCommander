@@ -161,9 +161,9 @@ wcfm.py       the sound chip   wcout.py, wcpc.py   output on Thumby and PC
 ui.py         menus, text pages, nav map
 options.py    the options      wckeys.py  which button does what
 wcdata.py     loaders for the converted files
-wcgfx.py      drawing; its pixel loops are in wcasm.py (assembler, on the
-              device) and wcpix.py (the same for the PC)
+wcgfx.py      drawing
 wcmath.py     integer 3-D math in the original's conventions
+wcasm.py      what both do most, in assembler; wcpix.py is the same for the PC
 
 tool/wc1_convert.py, tool/wc1/   the converter (PC only)
 tool/wc1_inspect.py              looks inside the original files (PC only)
@@ -171,9 +171,10 @@ tool/wc1_selfplay.py             plays a whole sortie through the buttons
 tool/wc1_check.py                flies every mission, plays every conversation
 tool/wc1_heads.py                checks the converted heads (PC only)
 tool/wc1_scene.py                checks the "Meanwhile..." scenes (PC only)
-tool/wc1_asm.py                  checks the assembler loops (PC only)
+tool/wc1_asm.py                  checks the assembler functions (PC only)
 tool/sound_check.py              tests speaker, music, effects (on the device)
 tool/speed_check.py              measures what the speed depends on (device)
+tool/flight_check.py             measures turns, pictures, collections (device)
 docs/                            developer handbook - start at docs/README.md
 ```
 
@@ -190,7 +191,7 @@ list of open work.
 ```bash
 python3 tool/wc1_selfplay.py     # title -> briefing -> flight -> landing -> save
 python3 tool/wc1_check.py -v     # all missions and conversations
-python3 tool/wc1_asm.py          # the assembler loops
+python3 tool/wc1_asm.py          # the assembler functions
 ```
 
 All run headless on the PC; the first two need the converted assets.
@@ -199,9 +200,10 @@ All run headless on the PC; the first two need the converted assets.
 ## Status
 
 December 2026: runs on the PC emulation and on a real ThumbyColor, with
-sound and with music in flight. The device keeps the game speed (9.3 to
-9.7 of 10 turns a second) and draws about 19 pictures a second with
-music. RAM is the tight resource; the last device log had 27 KB free
+sound and with music in flight. In the last log the device kept the game
+speed (9.3 to 9.7 of 10 turns a second) and drew about 19 pictures a second
+with music; the work on the speed since then still needs one (roadmap 11.3).
+RAM is the tight resource; the last device log had 27 KB free
 before flight sky art, and the added planet pass still needs a device
 log. How the game stays inside it is described in
 [docs/12-memory.md](docs/12-memory.md).

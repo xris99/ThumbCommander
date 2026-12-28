@@ -22,19 +22,23 @@ from array import array
 from random import randint
 from math import atan
 from struct import unpack_from
+import sys
 import wcmath as M
 import wcdata as D
 import wcgfx as G
+if sys.implementation.name == 'cpython':
+    from wcpix import stars, dust, lost, enter
+else:
+    from wcasm import stars, dust, lost, enter
 
-NDUST = 15
-NSTAR = 26
-DUST_FAR = 1400
+# how many there are; the functions in wcasm.py know these numbers too
+NDUST = const(15)
+NSTAR = const(26)
 
-WHITE = 0xFFFF
-LGREY = 0xC618
-GREY = 0x8410
-DGREY = 0x4208
-DDGREY = 0x2104
+LGREY = const(0xC618)
+GREY = const(0x8410)
+DGREY = const(0x4208)
+DDGREY = const(0x2104)
 STAR_TINTS = (0x9EFF, 0xFFB5, 0xFE79)
 
 
@@ -42,15 +46,20 @@ class Sky:
     def __init__(self, player, fx, fy, view):
         self.fx = fx
         self.fy = fy
-        self.vx0, self.vy0, self.vx1, self.vy1, self.cx, self.cy = view
+        # for the assembler functions: the window, its centre and the
+        # focal lengths, then the eye and its motion, then room for one
+        # vector; a place and a radius; what dust() finds out
+        self.box = array('i', [0] * 17)
+        self.four = array('i', [0] * 4)
+        self.seen = array('i', [0] * (NDUST * 5))
+        self.set_view(view)
         # half the view's opening angle, in degrees
         self.ah = int(atan((self.vx1 - self.vx0) / 2 / fx) * 57.3)
         self.av = int(atan((self.vy1 - self.vy0) / 2 / fy) * 57.3)
-        # --- stars: unit directions x 16384, colour, state (0 in view,
-        # 1 lost, 2.. placed beyond the edge for that many turns)
-        self.sd = array('h', [0] * (NSTAR * 3))
-        self.sc = array('H', [0] * NSTAR)
-        self.soff = bytearray(NSTAR)
+        # --- stars, 5 numbers each: unit direction x 16384; colour, and
+        # 65536 for a faint cross around it; state (0 in view, 1 lost,
+        # 2.. placed beyond the edge for that many turns)
+        self.sd = array('i', [0] * (NSTAR * 5))
         m = player.m
         for i in range(NSTAR):
             self._star_on_screen(i, m)
@@ -62,17 +71,24 @@ class Sky:
             elif k < 95:
                 c = LGREY
             else:
-                c = STAR_TINTS[k % 3]
-            self.sc[i] = c
+                c = STAR_TINTS[k % 3] | 65536
+            self.sd[i * 5 + 3] = c
         # --- dust: positions in world units x 256, like the ships
         self.dp = array('i', [0] * (NDUST * 3))
-        self.doff = bytearray(NDUST)
         for i in range(NDUST):
             self._place_dust(i, player)
         self.pp = None
         self.ps = None
 
     # --- set-up -----------------------------------------------------------
+    def set_view(self, view):
+        """The space window: x0, y0, x1, y1 and its centre."""
+        self.vx0, self.vy0, self.vx1, self.vy1, self.cx, self.cy = view
+        for i in range(6):
+            self.box[i] = view[i]
+        self.box[6] = self.fx
+        self.box[7] = self.fy
+
     def _star_on_screen(self, i, m):
         """A random direction inside the view of matrix m."""
         sx = randint(self.vx0, self.vx1 - 1) - self.cx
@@ -88,11 +104,10 @@ class Sky:
         n = M.mag(x, y, z)
         if n == 0:
             n = 1
-        j = i * 3
+        j = i * 5
         self.sd[j] = x * 16383 // n
         self.sd[j + 1] = y * 16383 // n
         self.sd[j + 2] = z * 16383 // n
-        self.soff[i] = 0
 
     def _place_dust(self, i, p):
         """start_dust: ahead of the ship, spread by the forward speed."""
@@ -117,7 +132,6 @@ class Sky:
         dp[j] = p.x + ((m[6] * dist + m[0] * side + m[3] * up) >> 6)
         dp[j + 1] = p.y + ((m[7] * dist + m[1] * side + m[4] * up) >> 6)
         dp[j + 2] = p.z + ((m[8] * dist + m[2] * side + m[5] * up) >> 6)
-        self.doff[i] = 0
 
     def load_planets(self, campaign, series):
         self.ps = None
@@ -148,7 +162,7 @@ class Sky:
             return
         if pp is None:
             pp = self.pp = array('h', [0] * 16)
-        m = [0] * 9
+        m = M.matrix()
         any_frame = False
         for i in range(4):
             picture, yaw, pitch, roll = unpack_from('<4h', raw, i * 8)
@@ -181,24 +195,23 @@ class Sky:
         # stars that left the view come back where the view is going
         if p.rp or p.ry:
             m = p.m
-            tmp = [0] * 9
-            soff = self.soff
+            sines = M.SIN
+            sd = self.sd
+            four = self.four
             ah = self.ah
             av = self.av
             ary = abs(p.ry)
             arp = abs(p.rp)
-            for i in range(NSTAR):
-                o = soff[i]
+            for i in range(0, NSTAR * 5, 5):
+                o = sd[i + 4]
                 if o == 0:
                     continue
                 if o >= 2:
                     # placed beyond the edge, waiting to come into view;
                     # given up after a dozen turns
-                    soff[i] = o + 1
+                    sd[i + 4] = o + 1
                     if o < 12:
                         continue
-                for k in range(9):
-                    tmp[k] = m[k]
                 # the axis to enter from, weighted by how fast each turns
                 if arp and randint(1, arp + ary) <= arp:
                     pi = av + randint(1, arp)
@@ -210,31 +223,25 @@ class Sky:
                     if p.ry < 0:
                         ya = -ya
                     pi = randint(-av, av)
-                M.pitch(tmp, pi)
-                M.yaw(tmp, ya)
-                self._set_star(i, tmp[6], tmp[7], tmp[8])
-                soff[i] = 2
+                four[0] = sines[pi % 360]
+                four[1] = sines[(pi + 90) % 360]
+                four[2] = sines[ya % 360]
+                four[3] = sines[(ya + 90) % 360]
+                enter(m, sd, i, four)
+                sd[i + 4] = 2
         # dust that is out of reach is set up ahead again
-        dp = self.dp
-        m = p.m
-        fx = self.fx
-        fy = self.fy
-        hw = (self.vx1 - self.vx0) // 2 + 8     # half the view + a margin
-        hh = (self.vy1 - self.vy0) // 2 + 8
-        for i in range(NDUST):
-            j = i * 3
-            dx = (dp[j] - p.x) >> 8
-            dy = (dp[j + 1] - p.y) >> 8
-            dz = (dp[j + 2] - p.z) >> 8
-            if -DUST_FAR < dx < DUST_FAR and -DUST_FAR < dy < DUST_FAR and \
-                    -DUST_FAR < dz < DUST_FAR:
-                lx, ly, lz = M.to_frame(m, dx, dy, dz)
-                gone = lz < p.radius or lz > DUST_FAR or \
-                    abs(lx) * fx > lz * hw or abs(ly) * fy > lz * hh
-            else:
-                gone = True
-            if gone and randint(0, 7) < 2:
+        k = self.four
+        k[0] = p.x
+        k[1] = p.y
+        k[2] = p.z
+        k[3] = p.radius
+        gone = lost(p.m, self.dp, self.box, k)
+        i = 0
+        while gone:
+            if gone & 1 and randint(0, 7) < 2:
                 self._place_dust(i, p)
+            gone >>= 1
+            i += 1
 
     # --- every picture ----------------------------------------------------
     def draw_planets(self, fb, pal, cache, cam):
@@ -247,7 +254,7 @@ class Sky:
         x0 = self.vx0; x1 = self.vx1; y0 = self.vy0; y1 = self.vy1
         for i in range(4):
             frame = pp[12 + i]
-            if frame < 0 or not ss.has(frame):
+            if frame < 0:               # load_planets has looked at the rest
                 continue
             j = i * 3
             vx, vy, vz = M.to_frame(cam, pp[j], pp[j + 1], pp[j + 2])
@@ -269,95 +276,30 @@ class Sky:
 
     def draw(self, fb, display, cam, ex, ey, ez, p, back):
         """back: the stars; else the dust."""
+        k = self.box
         if back:
-            self._stars(display, cam)
-        else:
-            self._dust(display, cam, ex, ey, ez, p)
-
-    @micropython.native
-    def _stars(self, display, m):
-        sd = self.sd
-        sc = self.sc
-        soff = self.soff
-        fx = self.fx; fy = self.fy
-        cx = self.cx; cy = self.cy
-        x0 = self.vx0; x1 = self.vx1; y0 = self.vy0; y1 = self.vy1
-        px = display.setPixel
-        m0 = m[0]; m1 = m[1]; m2 = m[2]
-        m3 = m[3]; m4 = m[4]; m5 = m[5]
-        m6 = m[6]; m7 = m[7]; m8 = m[8]
-        for i in range(NSTAR):
-            j = i * 3
-            x = sd[j]; y = sd[j + 1]; z = sd[j + 2]
-            vz = (x * m6 + y * m7 + z * m8) >> 14
-            if vz < 1500:
-                if soff[i] < 2:
-                    soff[i] = 1
-                continue
-            sx = cx + fx * ((x * m0 + y * m1 + z * m2) >> 14) // vz
-            sy = cy + fy * ((x * m3 + y * m4 + z * m5) >> 14) // vz
-            if x0 <= sx < x1 and y0 <= sy < y1:
-                soff[i] = 0
-                c = sc[i]
-                px(sx, sy, c)
-                if c != DGREY and c != GREY and c != LGREY:
-                    # a tinted bright star: a faint cross around it
-                    if sx > x0:
-                        px(sx - 1, sy, DDGREY)
-                    if sx < x1 - 1:
-                        px(sx + 1, sy, DDGREY)
-                    if sy > y0:
-                        px(sx, sy - 1, DDGREY)
-                    if sy < y1 - 1:
-                        px(sx, sy + 1, DDGREY)
-            elif soff[i] < 2:
-                soff[i] = 1
-
-    @micropython.native
-    def _dust(self, display, m, ex, ey, ez, p):
-        dp = self.dp
-        fx = self.fx; fy = self.fy
-        cx = self.cx; cy = self.cy
-        x0 = self.vx0; x1 = self.vx1; y0 = self.vy0; y1 = self.vy1
-        # half a turn of the ship's motion, in the camera's frame: where
-        # each speck was relative to the eye a moment ago
-        hx, hy, hz = M.to_frame(m, p.vx >> 9, p.vy >> 9, p.vz >> 9)
-        line = display.drawLine
-        fill = display.drawFilledRectangle
-        for i in range(NDUST):
-            j = i * 3
-            dx = (dp[j] - ex) >> 8
-            dy = (dp[j + 1] - ey) >> 8
-            dz = (dp[j + 2] - ez) >> 8
-            if dx > DUST_FAR or dx < -DUST_FAR or dy > DUST_FAR or \
-                    dy < -DUST_FAR or dz > DUST_FAR or dz < -DUST_FAR:
-                continue
-            lx, ly, lz = M.to_frame(m, dx, dy, dz)
-            if lz < 12:
-                continue
-            sx = cx + fx * lx // lz
-            sy = cy + fy * ly // lz
-            if sx < x0 or sx >= x1 or sy < y0 or sy >= y1:
-                continue
-            if lz < 180:
-                col = LGREY
-            elif lz < 520:
-                col = GREY
+            stars(fb, cam, self.sd, k)
+            return
+        k[8] = ex
+        k[9] = ey
+        k[10] = ez
+        k[11] = p.vx >> 9               # half of its way in a turn
+        k[12] = p.vy >> 9
+        k[13] = p.vz >> 9
+        s = self.seen
+        n = dust(cam, self.dp, k, s)
+        i = 0
+        while i < n:
+            x = s[i]
+            y = s[i + 1]
+            sx = s[i + 2]
+            sy = s[i + 3]
+            z = s[i + 4]
+            i += 5
+            c = LGREY if z < 180 else GREY if z < 520 else DGREY
+            if x != sx or y != sy:
+                display.drawLine(x, y, sx, sy, DGREY if z < 520 else DDGREY)
+            if z < 110:                 # near: 2 x 2
+                display.drawFilledRectangle(sx, sy, 2, 2, c)
             else:
-                col = DGREY
-            tz = lz + hz
-            if tz > 12:
-                tx = cx + fx * (lx + hx) // tz
-                ty = cy + fy * (ly + hy) // tz
-                # the tail ends at the edge of the view: what is outside
-                # is not drawn over by every scene
-                if ty < y0 or ty >= y1:
-                    k = y0 if ty < y0 else y1 - 1
-                    tx = sx + (tx - sx) * (k - sy) // (ty - sy)
-                    ty = k
-                if tx != sx or ty != sy:
-                    line(tx, ty, sx, sy, DGREY if col != DGREY else DDGREY)
-            if lz < 110:
-                fill(sx, sy, 2, 2, col)
-            else:
-                display.setPixel(sx, sy, col)
+                display.setPixel(sx, sy, c)

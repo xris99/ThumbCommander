@@ -49,6 +49,7 @@ class ColorDisplay:
 
         # Create a framebuffer object from our buffer for blitting
         self.internal_fb = framebuf.FrameBuffer(self.buffer, PC.WIDTH, PC.HEIGHT, framebuf.RGB565)
+        self._bind()
 
         # Reusable row scratch for _stream_sprite_to_fb (allocated on first use)
         self._row_w = 0
@@ -85,6 +86,7 @@ class ColorDisplay:
         _asm.copy32(data, self.buffer, _COPY_WORDS, 0)
         self.buffer = data
         self.internal_fb = self.engine_fb
+        self._bind()
         self._front = front_fb_data()
 
     def fill(self, color):
@@ -94,26 +96,23 @@ class ColorDisplay:
         # until update() says that this one is done
         self._begun = ticks_ms() | 1
     
-    def setPixel(self, x, y, color):
-        """Set a single pixel"""
-        self.internal_fb.pixel(x, y, color)
-    
-    def drawFilledRectangle(self, x, y, width, height, color):
-        """Draw filled rectangle"""
-        self.internal_fb.fill_rect(x, y, width, height, color)
-    
-    def drawRectangle(self, x, y, width, height, color):
-        """Draw rectangle outline"""
-        self.internal_fb.rect(x, y, width, height, color)
-    
-    def drawLine(self, x0, y0, x1, y1, color):
-        """Draw line"""
-        self.internal_fb.line(x0, y0, x1, y1, color)
-    
-    def drawText(self, text, x, y, color):
-        """Draw text"""
-        self.internal_fb.text(text, x, y, color)      
-    
+    def _bind(self):
+        """The framebuffer's own functions under this display's names. A
+        game calls them a hundred times a picture, and a Python method in
+        between costs as much as the drawing itself:
+            setPixel(x, y, color)
+            drawFilledRectangle(x, y, width, height, color)
+            drawRectangle(x, y, width, height, color)      the outline
+            drawLine(x0, y0, x1, y1, color)
+            drawText(text, x, y, color)
+        """
+        fb = self.internal_fb
+        self.setPixel = fb.pixel
+        self.drawFilledRectangle = fb.fill_rect
+        self.drawRectangle = fb.rect
+        self.drawLine = fb.line
+        self.drawText = fb.text
+
     @micropython.native
     def drawSprite(self, sprite):
         self._blit_rows(sprite.frame_data, sprite.x, sprite.y, sprite.width,

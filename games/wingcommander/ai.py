@@ -16,62 +16,99 @@ from world import *     # noqa: F401,F403  (class / state constants)
 import world as W
 import wcmath as M
 import wcdata as D
+from micropython import const
+
+# Numbers of world.py once more, as constants of this file: the compiler
+# puts them in place, an imported name is looked up at every use.
+# tool/wc1_check.py compares them with world.py.
+NSHIP = const(10)
+C_PROJECTILE = const(8)
+C_MISSILE = const(11)
+C_SHIP = const(12)
+C_CAPITAL = const(13)
+SM_NONE = const(-1)
+SM_AFTERBURNER = const(1)
+SM_SUPER_BRAKE = const(3)
+SM_KILL_ENGINES = const(5)
+SM_LOST_CONTROL = const(8)
+SM_DYING = const(9)
+MT_PATROL = const(0)
+MT_ESCORT = const(1)
+MT_STRIKE = const(2)
+MT_DEFEND = const(3)
+MT_WINGMAN = const(4)
+MT_ROUT = const(5)
+MT_GOTO_WARP = const(6)
+MT_WARP_ARRIVE = const(7)
+MT_RENDEZVOUS = const(9)
+MT_COME_HOME = const(10)
+T_SIT_STILL = const(1)
+T_WAIT = const(11)
+T_JUMP = const(12)
+T_GONE = const(13)
+SIDE_CONFED = const(0)
+SIDE_KILRATHI = const(1)
+OT_LASER = const(24)
+OT_TURRET = const(27)
+OT_DUMBFIRE = const(28)
+OT_HEATSEEKER = const(29)
+OT_FF = const(30)
 
 # ShipObjective
-O_NONE = -1
-O_WANDER = 5
-O_ENGAGE = 6
-O_HOLD_FORMATION = 8
-O_BREAK_FORMATION = 9
+O_NONE = const(-1)
+O_WANDER = const(5)
+O_ENGAGE = const(6)
+O_HOLD_FORMATION = const(8)
+O_BREAK_FORMATION = const(9)
 
 # ShipTactic
-TA_HEAD_HOME = 8
-TA_LOOK_OUT = 10
-TA_APPROACH = 11
+TA_HEAD_HOME = const(8)
+TA_LOOK_OUT = const(10)
+TA_APPROACH = const(11)
 
 # ShipManeuver
-M_NONE = -1
-M_VEER_AWAY = 2
-M_FULL_AHEAD = 4
-M_THINKING = 5
-M_RAM_MISSILE = 6
-M_KICK_STOP = 7
-M_TIGHT_LOOP = 8
-M_HARD_BRAKE = 9
-M_SIT_N_SPIN = 10
-M_TURN_N_SPIN = 11
-M_BURNOUT = 12
-M_WABBLE = 13
-M_ROLL_OVER = 14
-M_HARD_TURN = 15
-M_FISH_HOOK = 16
-M_SPLIT_LEFT = 17
-M_SIT_N_FIRE = 18
-M_KICKIT = 19
-M_TURN_N_KICK = 20
-M_OUTA_HERE = 21
-M_DROP_A_MINE = 22
-M_SPLIT_RIGHT = 23
-M_ZIG_ZAG = 24
-M_GLOAT = 25
-M_TAIL_FIRE = 26
-M_TARGET_LASER = 27
-M_TARGET_MISSILE = 28
-M_STRAFE_ENEMY = 29
-M_STRAFE_N_ROLL = 30
-M_KILL_MISSILE = 31
-M_SUICIDE_RUN = 32
-M_ZIG_ZAG_PITCH = 33
-M_SAFE_BRAKE = 34
-M_TURN_N_FIRE = 35
-M_GET_DISTANCE = 36
-M_CORKSCREW = 37
-M_INTERCEPT = 38
-M_TRY2TAIL = 39
-M_ZIP_PAST = 40
-M_BUZZ_DEBRIS = 41
-M_LINE_UP_DROP = 42
-M_CHILL = 43
+M_NONE = const(-1)
+M_VEER_AWAY = const(2)
+M_FULL_AHEAD = const(4)
+M_THINKING = const(5)
+M_RAM_MISSILE = const(6)
+M_KICK_STOP = const(7)
+M_TIGHT_LOOP = const(8)
+M_HARD_BRAKE = const(9)
+M_SIT_N_SPIN = const(10)
+M_TURN_N_SPIN = const(11)
+M_BURNOUT = const(12)
+M_WABBLE = const(13)
+M_ROLL_OVER = const(14)
+M_HARD_TURN = const(15)
+M_FISH_HOOK = const(16)
+M_SPLIT_LEFT = const(17)
+M_SIT_N_FIRE = const(18)
+M_KICKIT = const(19)
+M_TURN_N_KICK = const(20)
+M_OUTA_HERE = const(21)
+M_DROP_A_MINE = const(22)
+M_SPLIT_RIGHT = const(23)
+M_ZIG_ZAG = const(24)
+M_GLOAT = const(25)
+M_TAIL_FIRE = const(26)
+M_TARGET_LASER = const(27)
+M_TARGET_MISSILE = const(28)
+M_STRAFE_ENEMY = const(29)
+M_STRAFE_N_ROLL = const(30)
+M_KILL_MISSILE = const(31)
+M_SUICIDE_RUN = const(32)
+M_ZIG_ZAG_PITCH = const(33)
+M_SAFE_BRAKE = const(34)
+M_TURN_N_FIRE = const(35)
+M_GET_DISTANCE = const(36)
+M_CORKSCREW = const(37)
+M_INTERCEPT = const(38)
+M_TRY2TAIL = const(39)
+M_ZIP_PAST = const(40)
+M_BUZZ_DEBRIS = const(41)
+M_LINE_UP_DROP = const(42)
+M_CHILL = const(43)
 
 rnd = W.rnd
 rndle = W.rndle
@@ -232,11 +269,24 @@ class Brain:
         ten turns. While the alert lasts the pilot does nothing else."""
         w = self.w
         o = w.o
-        for i in range(NSHIP):
+        solid = w.solid
+        count = w.ships                 # they come first
+        me = w.me
+        me[0] = ob.x >> 8
+        me[1] = ob.y >> 8
+        me[2] = ob.z >> 8
+        me[3] = 1602
+        k = -1
+        while True:
+            # near() skips what is too far away, see World.collide
+            k = M.near(w.spots, k + 1, count, me)
+            if k >= count:
+                break
+            i = solid[k]
             t = o[i]
             if t is ob or t.cls < C_SHIP:
                 continue
-            if t.cls != C_CAPITAL and i != 0 and i != ob.target:
+            if i != 0 and i != ob.target and t.cls != C_CAPITAL:
                 continue
             dx = (t.x - ob.x) >> 8
             dy = (t.y - ob.y) >> 8
@@ -307,7 +357,7 @@ class Brain:
 
     def missile_on_tail(self, ob):
         o = self.w.o
-        for i in range(NSHIP, NOBJ):
+        for i in self.w.live:
             t = o[i]
             if t.cls == C_MISSILE and t.target == ob.i and \
                     t.tactic != T_SIT_STILL:

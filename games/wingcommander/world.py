@@ -16,16 +16,18 @@
 # Objects 0..9 are ships (0 = the player), the rest are bolts, missiles,
 # explosions and rocks.
 
+from array import array
+from micropython import const
 from random import randint, choice
 import wcmath as M
 import wcdata as D
 
-NSHIP = 10
-RATING_PLAYER = 8              # a pilot with a name has the rating pilot - 5:
+NSHIP = const(10)
+RATING_PLAYER = const(8)              # a pilot with a name has the rating pilot - 5:
                                # 0-7 the wingmen, 8 the player, 9-12 the
                                # Kilrathi aces; everybody else has -1
-NOBJ = 44
-HAZARD_SLOTS = 20
+NOBJ = const(44)
+HAZARD_SLOTS = const(20)
 
 # The fields Obj.clear writes, in clear's order. tool/wc1_check.py runs
 # its Lite-default comparison over this tuple, and holds the rule that
@@ -46,68 +48,68 @@ OBJF = ('cls', 'typ', 'x', 'y', 'z', 'vx', 'vy', 'vz', 'owner', 'counter',
         'view')
 
 # ObjectClass
-C_NULL = 0
-C_FUTURION = 1          # a ship that has yet to arrive from jump space
-C_EXPLOSION = 5
-C_DEBRIS = 6
-C_PROJECTILE = 8
-C_ASTEROID = 9
-C_MINE = 10
-C_MISSILE = 11
-C_SHIP = 12
-C_CAPITAL = 13
+C_NULL = const(0)
+C_FUTURION = const(1)          # a ship that has yet to arrive from jump space
+C_EXPLOSION = const(5)
+C_DEBRIS = const(6)
+C_PROJECTILE = const(8)
+C_ASTEROID = const(9)
+C_MINE = const(10)
+C_MISSILE = const(11)
+C_SHIP = const(12)
+C_CAPITAL = const(13)
 
 # SpecialManeuver
-SM_NONE = -1
-SM_AFTERBURNER = 1
-SM_SUPER_BRAKE = 3
-SM_KILL_ENGINES = 5
-SM_STOP_DRIFT = 6
-SM_LOST_CONTROL = 8
-SM_DYING = 9
+SM_NONE = const(-1)
+SM_AFTERBURNER = const(1)
+SM_SUPER_BRAKE = const(3)
+SM_KILL_ENGINES = const(5)
+SM_STOP_DRIFT = const(6)
+SM_LOST_CONTROL = const(8)
+SM_DYING = const(9)
 
 # ShipMissionType
-MT_NONE = -1
-MT_PATROL = 0
-MT_ESCORT = 1
-MT_STRIKE = 2
-MT_DEFEND = 3
-MT_WINGMAN = 4
-MT_ROUT = 5
-MT_GOTO_WARP = 6
-MT_WARP_ARRIVE = 7
-MT_RENDEZVOUS = 9
-MT_COME_HOME = 10
+MT_NONE = const(-1)
+MT_PATROL = const(0)
+MT_ESCORT = const(1)
+MT_STRIKE = const(2)
+MT_DEFEND = const(3)
+MT_WINGMAN = const(4)
+MT_ROUT = const(5)
+MT_GOTO_WARP = const(6)
+MT_WARP_ARRIVE = const(7)
+MT_RENDEZVOUS = const(9)
+MT_COME_HOME = const(10)
 
-T_SIT_STILL = 1
-T_RAM = 4
+T_SIT_STILL = const(1)
+T_RAM = const(4)
 # a ship on its way to a jump point (ai.py reach_warp)
-T_WAIT = 11             # stands at the jump point
-T_JUMP = 12             # accelerates
-T_GONE = 13             # jumping: shrinks, then it is away
+T_WAIT = const(11)             # stands at the jump point
+T_JUMP = const(12)             # accelerates
+T_GONE = const(13)             # jumping: shrinks, then it is away
 
-SIDE_CONFED = 0
-SIDE_KILRATHI = 1
+SIDE_CONFED = const(0)
+SIDE_KILRATHI = const(1)
 
 # ObjectType
-OT_TIGERS_CLAW = 8
-OT_ASTEROID_FIELD = 22
-OT_MINE_FIELD = 23
-OT_LASER = 24
-OT_NEUTRON = 25
-OT_MASS_DRIVER = 26
-OT_TURRET = 27
-OT_DUMBFIRE = 28
-OT_HEATSEEKER = 29
-OT_FF = 30
-OT_IMREC = 31
-OT_MINE = 33
-OT_ASTEROID1 = 34
-OT_EXPLOSION0 = 48
-OT_EXPLOSION1 = 49
-OT_EXPLOSION2 = 50
-OT_LASER_SPARK = 51
-OT_JUMP_FLASH = 57
+OT_TIGERS_CLAW = const(8)
+OT_ASTEROID_FIELD = const(22)
+OT_MINE_FIELD = const(23)
+OT_LASER = const(24)
+OT_NEUTRON = const(25)
+OT_MASS_DRIVER = const(26)
+OT_TURRET = const(27)
+OT_DUMBFIRE = const(28)
+OT_HEATSEEKER = const(29)
+OT_FF = const(30)
+OT_IMREC = const(31)
+OT_MINE = const(33)
+OT_ASTEROID1 = const(34)
+OT_EXPLOSION0 = const(48)
+OT_EXPLOSION1 = const(49)
+OT_EXPLOSION2 = const(50)
+OT_LASER_SPARK = const(51)
+OT_JUMP_FLASH = const(57)
 
 # What animate_shape (spc.c) plays, one entry a turn, from objdata.c's
 # tables: below 64 the frame to show; 64 + n: n/64 bigger, 128 + n: n/64
@@ -124,27 +126,27 @@ EXPLOSION_ANIM = (
 
 # What is left of a ship (Create_explosion_debris, ship.c): seven pieces
 # of one of these four lists tumble on for 40 turns.
-OT_GIRDER = 41
-OT_TUBING = 42
-OT_SHEET = 43
-OT_WING = 44
-OT_GLASS = 45
-OT_RING = 46
-OT_PIPE = 47
+OT_GIRDER = const(41)
+OT_TUBING = const(42)
+OT_SHEET = const(43)
+OT_WING = const(44)
+OT_GLASS = const(45)
+OT_RING = const(46)
+OT_PIPE = const(47)
 WRECKAGE = (b'\x2f\x2e\x29\x2a\x2b\x2c\x2d', b'\x2e\x2e\x29\x2a\x2b\x29\x2d',
             b'\x2f\x2e\x2b\x2a\x2b\x2c\x2a', b'\x2d\x2a\x2b\x2c\x2f\x2e\x2d')
-DEBRIS_TURNS = 40
+DEBRIS_TURNS = const(40)
 # first frame, frames, turns per frame of the types 41..47; the sheet and
 # the wing are in fx05.wcs, the others in fx04.wcs
 DEBRIS_ANIM = ((0, 6, 2), (6, 6, 2), (0, 13, 1), (13, 16, 1), (12, 16, 1),
                (21, 6, 1), (27, 6, 1))
 
 # flight results (nArcadeState)
-R_FLYING = 0
-R_LANDED = 1
-R_EJECTED = 2
-R_DEAD = 4
-R_ABORT = 5
+R_FLYING = const(0)
+R_LANDED = const(1)
+R_EJECTED = const(2)
+R_DEAD = const(4)
+R_ABORT = const(5)
 
 
 def rnd(n):
@@ -196,7 +198,7 @@ def find_ratio(a0, a1, v, b0, b1):
 class Obj:
     def __init__(self, index):
         self.i = index
-        self.m = [M.ONE, 0, 0, 0, M.ONE, 0, 0, 0, M.ONE]
+        self.m = M.matrix()
         self.weapons = []
         self.sh = [0, 0]
         self.shmax = [0, 0]
@@ -330,7 +332,7 @@ class Lite:
 
     def __init__(self, index):
         self.i = index
-        self.m = [M.ONE, 0, 0, 0, M.ONE, 0, 0, 0, M.ONE]
+        self.m = M.matrix()
         self.clear()
 
     def clear(self):
@@ -402,7 +404,15 @@ class World:
         self.TFACE = 0
         self.tx = self.ty = self.tz = 0
         self.brain = None                # set by ai.Brain()
+        # the slots in use, lowest first; gen counts the changes
+        self.live = []
+        self.gen = 0
+        # what can be run into, and x, y, z (units) and radius of each
         self.solid = []
+        self.ships = 0
+        self.spots = array('i', [0] * (NOBJ * 4))
+        self.me = array('i', [0] * 4)
+        self.vel = array('i', [0] * 3)
 
     # --- helpers -----------------------------------------------------------
     def say(self, text, colour=0xFFE0):
@@ -490,9 +500,17 @@ class World:
     # --- object setup --------------------------------------------------------
     def set_objects_data(self, ob, typ, owner):
         T = self.T
+        if ob.cls == C_NULL:
+            i = ob.i
+            live = self.live
+            k = len(live)
+            while k > 0 and live[k - 1] > i:
+                k -= 1
+            live.insert(k, i)
         ob.clear()
         ob.typ = typ
         ob.cls = T.f[D.T_CLASS][typ]
+        self.gen += 1
         ob.owner = owner
         ob.radius = T.f[D.T_RADIUS][typ]
         ob.mass = T.f[D.T_MASS][typ]
@@ -519,7 +537,12 @@ class World:
         return ob
 
     def remove(self, ob):
-        ob.cls = C_NULL
+        """Free a slot. This shortens self.live: a loop over that list that
+        removes objects has to go backwards."""
+        if ob.cls != C_NULL:
+            ob.cls = C_NULL
+            self.live.remove(ob.i)
+            self.gen += 1
         ob.vis = False
 
     def max_velocity(self, ob):
@@ -1394,57 +1417,89 @@ class World:
         self.tick += 1
         o = self.o
         brain = self.brain
-        # everything a bolt, missile or ship can run into this turn
+        live = self.live
+        # everything a bolt, missile or ship can run into this turn, and
+        # where it is: nothing moves before the second loop below
         solid = self.solid
+        spots = self.spots
         del solid[:]
-        for i in range(NOBJ):
-            c = o[i].cls
-            if c >= C_ASTEROID:
+        self.ships = 0                  # how many of them are ships
+        k = 0
+        for i in live:
+            ob = o[i]
+            if ob.cls >= C_ASTEROID:
                 solid.append(i)
-        for i in range(NOBJ):
+                if i < NSHIP:
+                    self.ships += 1
+                spots[k] = ob.x >> 8
+                spots[k + 1] = ob.y >> 8
+                spots[k + 2] = ob.z >> 8
+                spots[k + 3] = ob.radius
+                k += 4
+        gen = self.gen
+        k = 0
+        while k < len(live):
+            i = live[k]
+            k += 1
             ob = o[i]
             c = ob.cls
-            if c == C_NULL:
+            if c == C_ASTEROID or c == C_NULL:
                 continue
             if c == C_EXPLOSION:
                 if not animate(ob):
                     self.remove(ob)
-                continue
-            if c == C_FUTURION:
+            elif c == C_FUTURION:
                 self.futurion(ob)
-                continue
-            if c == C_DEBRIS:
+            elif c == C_DEBRIS:
                 ob.counter -= 1
                 if ob.counter < 0:
                     self.remove(ob)
-                continue
-            if c < C_PROJECTILE:
-                continue
-            self.house_keep(ob)
-            if ob.cls < C_PROJECTILE:
-                continue
-            self.collide(ob)
-            if ob.cls < C_PROJECTILE:
-                continue
-            if ob.rp or ob.ry or ob.rr:
-                self.rotate_object(ob)
-            if ob.cls >= C_MISSILE and ob.special != SM_DYING:
-                if i != 0 and brain is not None:
-                    brain.think(ob)
-                if i < NSHIP:
-                    if i != 0:
-                        self.rotate_object_to_goal(ob)
-                    if ob.cls == C_SHIP and ob.energy < 100:
-                        full = ob.sh[0] + ob.sh[1] >= ob.shmax[0] + ob.shmax[1]
-                        ob.energy = min(100, ob.energy + (2 if full else 1))
-        for i in range(NOBJ):
+            elif c == C_PROJECTILE:
+                ob.counter -= 1
+                if ob.counter <= 0:
+                    self.remove(ob)
+                else:
+                    self.collide(ob)
+            elif c > C_PROJECTILE:
+                self.house_keep(ob)
+                if ob.cls >= C_PROJECTILE and c != C_MINE:
+                    self.collide(ob)
+                c = ob.cls
+                if c >= C_MISSILE:
+                    # (only ships turn by themselves)
+                    if i < NSHIP and (ob.rp or ob.ry or ob.rr):
+                        self.rotate_object(ob)
+                    if ob.special != SM_DYING:
+                        if i != 0 and brain is not None:
+                            brain.think(ob)
+                        if i < NSHIP:
+                            if i != 0:
+                                self.rotate_object_to_goal(ob)
+                            if ob.cls == C_SHIP and ob.energy < 100:
+                                full = ob.sh[0] + ob.sh[1] >= \
+                                    ob.shmax[0] + ob.shmax[1]
+                                ob.energy = min(100, ob.energy +
+                                                (2 if full else 1))
+            if gen != self.gen:
+                # something appeared or went: what is new and has a higher
+                # number than this one still has its turn
+                gen = self.gen
+                k = len(live)
+                while k > 0 and live[k - 1] > i:
+                    k -= 1
+        for i in live:
             ob = o[i]
-            if ob.cls > C_NULL:
+            c = ob.cls
+            if c >= C_MISSILE:
                 self.move(ob)
-                if ob.cls >= C_SHIP:
+                if c >= C_SHIP:
                     self.replenish_shields(ob)
                     if ob.speed > 0:
                         ob.fuel -= 5
+            else:
+                ob.x += ob.vx
+                ob.y += ob.vy
+                ob.z += ob.vz
         if self.tick % 10 == 0:
             if self.arcade is None:
                 self.track_objectives()
@@ -1547,9 +1602,13 @@ class World:
         total = abs(ob.ry - ob.gy) + abs(ob.rp - ob.gp) + abs(ob.rr - ob.gr)
         t = ob.typ
         # (the original pairs the pitch axis with yawRate and vice versa)
-        ob.rp, ob.gp = self._match(ob.rp, ob.gp, total, f[D.T_YAW][t])
-        ob.ry, ob.gy = self._match(ob.ry, ob.gy, total, f[D.T_PITCH][t])
-        ob.rr, ob.gr = self._match(ob.rr, ob.gr, total, f[D.T_ROLL][t])
+        # (0 and no other goal stays 0)
+        if ob.rp or ob.gp:
+            ob.rp, ob.gp = self._match(ob.rp, ob.gp, total, f[D.T_YAW][t])
+        if ob.ry or ob.gy:
+            ob.ry, ob.gy = self._match(ob.ry, ob.gy, total, f[D.T_PITCH][t])
+        if ob.rr or ob.gr:
+            ob.rr, ob.gr = self._match(ob.rr, ob.gr, total, f[D.T_ROLL][t])
 
     def move(self, ob):
         """accelerate_and_move_object"""
@@ -1559,7 +1618,6 @@ class World:
                 if rndle(100) < 10:
                     ob.special = SM_NONE
             elif ob.tactic != T_SIT_STILL:
-                m = ob.m
                 s = ob.speed
                 boost = False
                 if sp == SM_AFTERBURNER:
@@ -1578,26 +1636,19 @@ class World:
                         s = 0
                         ob.fuel -= 140
                         boost = True
-                s >>= 4
-                dx = ((m[6] * s) >> 10) - ob.vx
-                dy = ((m[7] * s) >> 10) - ob.vy
-                dz = ((m[8] * s) >> 10) - ob.vz
-                n = M.mag(dx, dy, dz)
-                if n > 0:
-                    a = self.accel_rate(ob)
-                    if boost:
-                        a *= 2
-                    if ob.cls == C_MISSILE:
-                        a = 0x2000
-                    cosang = ((dx * (m[6] >> 6) + dy * (m[7] >> 6) +
-                               dz * (m[8] >> 6))) // n
-                    a = (a * (cosang + 0x200)) >> 8
-                    frac = ((a >> 1) << 8) // n
-                    if frac > 0x100:
-                        frac = 0x100
-                    ob.vx += (dx * frac) >> 8
-                    ob.vy += (dy * frac) >> 8
-                    ob.vz += (dz * frac) >> 8
+                a = self.accel_rate(ob)
+                if boost:
+                    a *= 2
+                if ob.cls == C_MISSILE:
+                    a = 0x2000
+                v = self.vel
+                v[0] = ob.vx
+                v[1] = ob.vy
+                v[2] = ob.vz
+                M.thrust(ob.m, v, s >> 4, a)
+                ob.vx = v[0]
+                ob.vy = v[1]
+                ob.vz = v[2]
         ob.x += ob.vx
         ob.y += ob.vy
         ob.z += ob.vz
@@ -1624,12 +1675,27 @@ class World:
         """object_collision, for the object classes that initiate one."""
         c = ob.cls
         o = self.o
+        solid = self.solid
+        count = len(solid)
+        spots = self.spots
+        me = self.me
+        me[0] = ob.x >> 8
+        me[1] = ob.y >> 8
+        me[2] = ob.z >> 8
+        # M.near() leaves out what is too far away anyway, in one call for
+        # all; what it returns is then tested as in the original
+        k = -1
         if c == C_PROJECTILE or c == C_MISSILE:
             if c == C_MISSILE and ob.tactic == T_SIT_STILL:
                 return
             vx = ob.vx >> 8; vy = ob.vy >> 8; vz = ob.vz >> 8
             ox = ob.x >> 8; oy = ob.y >> 8; oz = ob.z >> 8
-            for i in self.solid:
+            me[3] = ob.radius + 202
+            while True:
+                k = M.near(spots, k + 1, count, me)
+                if k >= count:
+                    break
+                i = solid[k]
                 t = o[i]
                 tc = t.cls
                 if tc < C_ASTEROID or t is ob or i == ob.owner:
@@ -1662,14 +1728,14 @@ class World:
                 rz = vz - (t.vz >> 8)
                 vv = rx * rx + ry * ry + rz * rz
                 if vv > 0:
-                    k = ((px * rx + py * ry + pz * rz) << 8) // vv
-                    if k < 0:
-                        k = 0
-                    elif k > 256:
-                        k = 256
-                    px -= (rx * k) >> 8
-                    py -= (ry * k) >> 8
-                    pz -= (rz * k) >> 8
+                    f = ((px * rx + py * ry + pz * rz) << 8) // vv
+                    if f < 0:
+                        f = 0
+                    elif f > 256:
+                        f = 256
+                    px -= (rx * f) >> 8
+                    py -= (ry * f) >> 8
+                    pz -= (rz * f) >> 8
                 if px * px + py * py + pz * pz > reach * reach:
                     continue
                 if c == C_PROJECTILE:
@@ -1679,7 +1745,12 @@ class World:
                 return
         elif c == C_SHIP:
             # ships against rocks, mines, ships and capital ships
-            for i in self.solid:
+            me[3] = ob.radius + 2
+            while True:
+                k = M.near(spots, k + 1, count, me)
+                if k >= count:
+                    break
+                i = solid[k]
                 t = o[i]
                 tc = t.cls
                 if tc < C_ASTEROID or t is ob or tc == C_MISSILE:
@@ -1816,10 +1887,21 @@ class World:
         o = self.o
         p = o[0]
         count = 0
-        for i in range(NSHIP, NOBJ):
-            ob = o[i]
+        live = self.live
+        k = len(live)
+        while k > 0:
+            k -= 1
+            ob = o[live[k]]
             if ob.cls == C_ASTEROID or (ob.cls == C_MINE and ob.owner == -1):
-                if h is None or self.dist(p, ob) > 4300:
+                if h is None:
+                    self.remove(ob)
+                    continue
+                dx = (ob.x - p.x) >> 8
+                dy = (ob.y - p.y) >> 8
+                dz = (ob.z - p.z) >> 8
+                if dx > 4300 or dx < -4300 or dy > 4300 or \
+                        dy < -4300 or dz > 4300 or dz < -4300 or \
+                        M.mag(dx, dy, dz) > 4300:
                     self.remove(ob)
                 else:
                     count += 1

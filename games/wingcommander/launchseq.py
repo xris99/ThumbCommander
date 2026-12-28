@@ -229,7 +229,7 @@ class _Eye:
     aShipVelocity / the frame (wcdata.h: EYE_OBJECT 61)."""
 
     def __init__(self):
-        self.m = [0] * 9
+        self.m = M.matrix()
         self.x = 0
         self.y = 0
         self.z = 0
@@ -298,7 +298,7 @@ def _approach(world, carrier, fighter, fb):
     eye.x = claw.x                      # cmd 12: the eye sits on the
     eye.y = claw.y                      # carrier's own position
     eye.z = claw.z
-    m63 = [0] * 9
+    m63 = M.matrix()
     M.copy(eye.m, m63)                  # cmd 9 copy_frame(61, 63) :617
     M.yaw(m63, -90)                     # cmd 9 alter_yaw(-90) :659-664
     M.fix(m63)                          # the frame 63's fix

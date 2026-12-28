@@ -93,10 +93,10 @@ ship records that exist *there*.
 | Game turn | 1/10 s by the clock (`flight.TURN_MS`, option "Speed"), independent of the picture rate - see 4.4.1 |
 | Position | integers with 8 fractional bits (24.8), three per object |
 | Axes | x right, **y down**, z forward: a positive y is the lower half of the picture. What the original names "up" points to a ship's belly |
-| Orientation | a 3x3 matrix of ints with 14 fractional bits; rows = right, up, forward |
+| Orientation | a 3x3 matrix, `array('i')` of nine with 14 fractional bits; rows = right, up, forward. Make one with `wcmath.matrix()`, never as a list: the assembler functions read its memory (the PC reports a list as an error) |
 | Angles | whole degrees; the sine table is indexed by degree |
 | Rotation | applied as pitch, yaw, roll steps in degrees per turn (`rotate_object`) |
-| Objects | 44 slots: 0-9 are ships (0 = the player), 10-43 bolts, missiles, explosions, debris, rocks, mines |
+| Objects | 44 slots: 0-9 are ships (0 = the player), 10-43 bolts, missiles, explosions, debris, rocks, mines. `World.live` lists the used ones in order; only `set_objects_data` and `remove` change `cls` between used and unused, and they keep the list |
 | Random | `rnd(n)` / `rndle(n)` mirror the original's `RandomWord` helpers |
 
 `Obj` carries every per-object property; names follow the original
@@ -349,7 +349,16 @@ side.
   upwards, which showed the belly of a ship seen from above and turned
   its nose the wrong way, the more the further it was from the middle of
   the picture. `tool/wc1_check.py` measures it: the share of sprites that
-  point where the ship is heading. `wcgfx.blit_rs` is the rotate-and-scale blitter (viper).
+  point where the ship is heading. `wcgfx.blit_rs` is the rotate-and-scale blitter.
+- **Drawing** (`flight.draw_space`): at every turn the places and
+  velocities of all objects go into one table. `wcgfx.objects` projects
+  them for each picture, drops what is not in sight and sorts the rest by
+  distance; `size` and `place` set up one picture each. All of it is in
+  `wcasm.py`, and `wcgfx.py` explains the table. Rocks tumble in 4 phases,
+  because the frame cache holds no more of them.
+- What is outside the 128x96 picture, the messages and the two bars, is
+  drawn with the turns. A radio line therefore appears with a turn, not
+  between two.
 - The cockpit is a 128x96 indexed overlay with a see-through window;
   radar, shield / armour display, target display, the pilot's hand on the
   stick (6.2) and the text line are drawn on top. Speeds, energy, fuel and missile count moved from the
@@ -474,7 +483,8 @@ The letters are the packages of chapter 11.
    all four training-simulator missions complete their wave transitions,
    the simulator score survives simulator and campaign save/reload under
    MAVERIK, and asteroid fields start with three plus their density and
-   clear on exit,
+   clear on exit, that `flight.py` and `ai.py` hold the same numbers as
+   `world.py`, that `World.live` lists the used slots,
    that each wingman is buried with his own words after the debriefing of
   the mission he died in, who is offered in the bar, and who survives a
   killing blow.

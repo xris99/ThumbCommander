@@ -4,20 +4,21 @@
 # Sprites are 8-bit indexed in the game palette, index 0 = transparent;
 # the palette is a bytearray of 256 little-endian RGB565 words.
 #
-# This module clips and prepares; the loops over the pixels are in
-# wcasm.py (assembler, on the Thumby) or wcpix.py (viper, on the PC).
+# This module clips and prepares; the loops over the pixels, the letters and
+# the arithmetic for the objects are in wcasm.py (assembler, on the Thumby)
+# or wcpix.py (the same for the PC).
 
 from array import array
 import sys
 
-try:
-    if sys.implementation.name == 'cpython':
-        raise ImportError
-    from wcasm import fill, spans, turn
-except ImportError:
-    from wcpix import fill, spans, turn
+if sys.implementation.name == 'cpython':
+    from wcpix import (fill, spans, turn, turn_axis, letters,   # noqa: F401
+                       objects, size, place, blip, ptr16)
+else:
+    from wcasm import (fill, spans, turn, turn_axis, letters,   # noqa: F401
+                       objects, size, place, blip)
 
-_par = array('i', [0] * 13)     # the loops' parameters
+PAR = array('i', [0] * 13)      # the loops' parameters
 
 
 def blit_rs(fb, pal, src, sw, sh, p):
@@ -33,7 +34,7 @@ def blit_rs(fb, pal, src, sw, sh, p):
     cx, cy, hx, hy, a, b, c, d, x0, y0, x1, y1 = p
     if x0 >= x1 or y0 >= y1:
         return
-    q = _par
+    q = PAR
     q[0] = y0 * 128 + x0
     q[1] = x1 - x0
     q[2] = y1 - y0
@@ -49,7 +50,10 @@ def blit_rs(fb, pal, src, sw, sh, p):
     q[10] = (sw << 16) - 1
     q[11] = (sh << 16) - 1
     q[12] = sw
-    turn(fb, pal, src, q)
+    if b == 0 and c == 0:
+        turn_axis(fb, pal, src, q)
+    else:
+        turn(fb, pal, src, q)
 
 
 def blit_indexed(fb, pal, src, x, y, w, h, y0, y1):
@@ -74,7 +78,7 @@ def blit_indexed_clip(fb, pal, src, x, y, w, h, x0, x1, y0, y1):
     n = x1 - x0
     if n <= 0 or y0 >= y1:
         return
-    q = _par
+    q = PAR
     q[0] = y0 * 128 + x0
     q[1] = (y0 - y) * w + x0 - x
     q[2] = n
@@ -84,35 +88,66 @@ def blit_indexed_clip(fb, pal, src, x, y, w, h, x0, x1, y0, y1):
     spans(fb, pal, src, q)
 
 
+_line = array('i', [0] * 7)     # the parameters of letters()
+
+
+def text(fb, font, s, n, x, y, col):
+    """Draw the n characters of the bytes s with a font<N>.wc file;
+    returns the x after the last one. What is outside is cut off."""
+    p = _line
+    p[0] = n
+    p[1] = x
+    p[3] = col
+    h = font[0]
+    if y < 0:
+        p[2] = 0
+        p[4] = -y
+        h += y
+    else:
+        p[2] = y
+        p[4] = 0
+        if y + h > 128:
+            h = 128 - y
+    p[5] = h if h > 0 else 0
+    return letters(fb, font, s, p)
+
+
 @micropython.viper
-def glyph(fb, font, ch: int, x: int, y: int, col: int) -> int:
-    """Draw one character of a font<N>.wc file; returns its advance."""
-    f = ptr16(fb)
-    g = ptr8(font)
-    h = int(g[0])
-    bpr = int(g[1])
-    w = int(g[2 + ch])
-    base = 258 + ch * h * bpr
-    row = 0
-    while row < h:
-        dy = y + row
-        if dy >= 0 and dy < 128:
-            bits = int(g[base + row * bpr])
-            if bpr == 2:
-                bits = (bits << 8) | int(g[base + row * bpr + 1])
-                mask = 0x8000
-            else:
-                mask = 0x80
-            dx = x
-            while mask != 0 and bits != 0:
-                if (bits & mask) != 0:
-                    bits ^= mask
-                    if dx >= 0 and dx < 128:
-                        f[dy * 128 + dx] = col
-                mask >>= 1
-                dx += 1
-        row += 1
-    return w
+def bar(rect, x: int, y: int, w: int, h: int, val: int, full: int, col: int):
+    """A gauge of w x h pixels, val of full in col, the rest dark. rect:
+    the display's drawFilledRectangle."""
+    rect(x, y, w, h, 0x18E3)
+    if full > 0 and val > 0:
+        n = val * w // full
+        if n < 1:
+            n = 1
+        if n > w:
+            n = w
+        rect(x, y, n, h, col)
+
+
+# --- the flight's objects on the screen ---------------------------------------
+# objects(), size(), place() and blip() work on two array('i') of the flight,
+# so that a picture makes no garbage and needs little Python for an object.
+#
+# view:
+#    0-2 the eye, 24.8     3 how far to step back from the last turn, x 256
+#    4-7 the space window, x0 y0 x1 y1     8, 9 its centre
+#    10, 11 the focal lengths
+#    12-15 the radar: centre and radii
+#    16-59 what may be seen, from objects()
+#    for size() and place(), the picture to draw:
+#    60 scale of the object    61 resolution of the picture
+#    62, 63 its width and height, 64 its scale on the screen, 16.16
+#    65, 66 its hot spot    67 1: mirrored, 2: upside down
+#    68, 69 cosine and sine of the angle to turn it clockwise
+#
+# table, TABLE numbers for each object:
+#    0-2 place    3-5 velocity    6 radius, all as in world.py
+#    from objects(): 7, 8 its pixel    9 its distance    10-12 where it is
+#    from the eye, in units
+VIEW = 70
+TABLE = 13
 
 
 def fill_rows(fb, y0, y1, col):

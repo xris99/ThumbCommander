@@ -173,7 +173,7 @@ class _Ob:
     def __init__(self):
         self.cls = 0
         self.typ = 0
-        self.m = [0] * 9
+        self.m = M.matrix()
         self.x = 0
         self.y = 0
         self.z = 0
