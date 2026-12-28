@@ -162,7 +162,7 @@ outside the view cone *and* it is small for its distance
 projected size (`100 + FX * radius / vz`). Before, a carrier alongside
 vanished while its hull still filled half the picture.
 
-### 4.4.2 Space dust and stars (`sky.py`)
+### 4.4.2 Space dust, stars and planets (`sky.py`)
 
 Ported behaviour of `update_star_field` and `start_dust` (wc1-re
 `src/spc.c`) and the dust limits of `src/geom.c` [src]; the specks are
@@ -185,8 +185,21 @@ drawn as plain pixels, not the original's sprites.
   and a 1-in-8 chance per turn; with that the field emptied while
   turning at this screen size (measured: 25 stars straight ahead, 5 to 9
   while turning; now 17 to 21).
-- **Cost**: `sky.mpy` is 5.2 KB (about 6 KB of RAM in flight); per
-  picture two projections per speck and one per star.
+- **Planets, suns and nebulae**: `load_planets` seeks to the current
+  series' 32-byte record in section 0 of `camp<C>.wc` and keeps four
+  directions plus their frame numbers. Picture 0-10 selects
+  `PLANETS.VGA` section 1-11; picture 12 onward selects `PLANETS1.VGA`
+  section 0 onward in the combined `planets.wcs` (the original
+  `init_constellation`, 2.7 [data]). The directions have no parallax;
+  the projection uses the same view cone as the other objects, and the
+  pictures are drawn before stars, dust and ships. A missing set leaves
+  the existing star/dust view unchanged.
+- **Cost**: `sky.mpy` is 6,297 bytes with planets (5.2 KB before); per
+  picture two projections per speck and one per star, plus at most four
+  planet projections. The direction/frame array is allocated
+  only in a flight that loads the set. The 27 frames occupy one sprite
+  table and at most four existing 640-byte cache slots; there is no new
+  pixel buffer. The added device RAM and picture cost still need a log.
 
 ## 4.5 One game turn (World.update = Update_3Space)
 
@@ -411,7 +424,6 @@ The letters are the packages of chapter 11.
 |------|----------|--------|
 | missiles track without waiting (B) | lock-on time, lock tone, heat vs image lock | `src/cockpt.c decrement_lock_time` |
 | own systems: damage to ejection system, targeting, autopilot, computer and radio has no effect, a damaged power plant does not slow the recharging; shown as text and bars (E) | instruments fail at random, the ejection can fail; cockpit damage art, list of damaged systems | `src/cockpt.c malf`, `src/ship.c`, `src/damage.c` |
-| sky: stars and dust (G) | plus up to four planets, suns or nebulae per star system | `src/logic.c init_constellation` |
 | autopilot: no picture of the journey; stops with enemies within 10000 (J) | fly-by camera, formation shots; stops with enemies within 16000 or any other ship within 4000 | `src/auto.c` |
 | landing: fly into the carrier with clearance, from any side (J) | approach from the front, on request | `src/targ.c` |
 | asteroid / mine fields: rocks spawned in front of the player, drifting +-3, recycled past 4300; the fields themselves are faithful - registered with their nav point (radius = speed + 3000, at most seven), activated by proximity (radius + 4300), one spawn attempt per turn likelier the faster the player flies (215 vs speed + 30), cap 12 because the slots are shared with weapons (J) | rocks aimed ahead by travel time, density from the field ship's pilot, Kilrathi nearby freezing the rocks, mines closing at 20 | `src/winmain.c`, `src/mission.c` |
@@ -436,8 +448,10 @@ The letters are the packages of chapter 11.
   proves that data loads and the simulation survives, not that a
   mission is winnable. It also tests the direction of the ship pictures,
   an escort, three ambushes, the rules of the flight music, that every
-  conversation runs to its end without a key, that each wingman is
-  buried with his own words after the debriefing of the mission he died
+  conversation runs to its end without a key, that every star system
+  selects valid planet frames and the planet pass reuses the fixed cache,
+  that each wingman is buried with his own words after the debriefing of
+  the mission he died
   in, who is offered in the bar, and who survives a killing blow.
 
 Neither can see speed, memory or how it sounds. Those need a device; its

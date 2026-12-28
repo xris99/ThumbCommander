@@ -79,6 +79,7 @@ SHIP_RES = 80           # 1.25x - fighters and capital ships
 # capital ships that would be bigger are stored coarser.
 MAX_SHIP_PIXELS = 3600
 MAX_FX_PIXELS = 1400    # per frame; larger effect frames are stored coarser
+MAX_SKY_PIXELS = 640
 
 # ship type -> data file (INSTALL.DAT logical file = type + 23)
 SHIP_FILES = {
@@ -1290,6 +1291,36 @@ class Converter:
         else:
             self.log('  constellation: PLANETS.VGA not installed')
 
+    def convert_planets(self):
+        frames = [None] * 11
+        if self.has('PLANETS.VGA'):
+            pk = self.packet('PLANETS.VGA')
+            for sec in range(1, 12):
+                if sec < len(pk):
+                    frames[sec - 1] = shape.decode_frame(pk.section(sec), 0)
+        if self.has('PLANETS1.VGA'):
+            pk = self.packet('PLANETS1.VGA')
+            for sec in range(min(16, len(pk))):
+                frames.append(shape.decode_frame(pk.section(sec), 0))
+        if not any(f is not None for f in frames):
+            self.log('  planets: no flight sky art installed')
+            return
+        res = 64
+        scaled = self.scaled_set(frames, res)
+        while any(f is not None and f[0].size > MAX_SKY_PIXELS
+                  for f in scaled) and res > 32:
+            res -= 8
+            scaled = self.scaled_set(frames, res)
+        if any(f is not None and f[0].size > MAX_SKY_PIXELS for f in scaled):
+            raise ValueError('a flight sky frame exceeds %d bytes' %
+                             MAX_SKY_PIXELS)
+        size = gfx.write_sprite_set(self.path('planets.wcs'), scaled, res)
+        self.total += size
+        self.save_preview('planets', scaled)
+        self.log('  planets %2d frames res %d %6d bytes; largest %d pixels'
+                 % (len(scaled), res, size,
+                    max(f[0].size for f in scaled if f is not None)))
+
     def convert_rooms(self):
         """br0..br6.wcs: what the room shots of a briefing and a
         debriefing are made of (docs/05 5.8), BRIEFING.VGA sections 0..6.
@@ -1510,6 +1541,7 @@ class Converter:
         self.convert_ck_scenes()
         self.convert_pilotanm()
         self.convert_funeral()
+        self.convert_planets()
         self.convert_rooms()
         self.log('title:')
         self.convert_title()

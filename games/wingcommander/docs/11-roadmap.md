@@ -24,6 +24,7 @@ real ThumbyColor.
 | Music: menus, scenes and flight, by the original's rules | 8.6, 8.7, 10.0 | against wc1-re's player on six songs (10.0); `wc1_check.py` for the rules; device |
 | Sound effects of the flight | 9.4 | device |
 | Options with pages for flight, sound and buttons | `options.py` | device |
+| Planets in the sky (G) | 2.7, 4.4.2 | `wc1_check.py`: visibility, all 39 skies, frame limits and the fixed cache; device RAM and picture rate pending |
 
 ## 11.2 Open: missing parts of the original
 
@@ -37,7 +38,6 @@ Sorted by what a player notices most, in the order proposed for the work.
 | D | Endings | 6.2 | medium |
 | E | Damage that counts, and its display | 4.5, 4.10 | small |
 | F | Bar and barracks as rooms | 6.2 | medium |
-| G | Planets in the sky | 4.10 | small |
 | H | Remaining sound effects | 9.4 | small |
 | I | Secret Missions 2 specials | 4.10 | medium |
 | J | More faithful flight | 4.10 | several small ones |
@@ -87,11 +87,6 @@ systems.
 2.7), and `BarracksScreen` with its animation. The bar menu names those
 who sit there already (`Game.bar_menu`).
 
-**G. Planets in the sky.** The original hangs up to four planets, suns or
-nebulae into the sky of every star system (`init_constellation`, 2.7). The
-port has stars and dust only. Art: PLANETS.VGA 1-11, for Secret Missions 2
-PLANETS1.VGA.
-
 **H. Remaining sound effects.** 11 of the 36 are used. Missing: the lock
 tones (package B), menu click (25), damaged systems (3, 7, 23, 31; package
 E), explosion inside the cockpit (27), debris (13), and all effects of the
@@ -126,6 +121,7 @@ any sound reached 24, at 300 MHz instead of 250.
 - Not known: how much of it is the music. Fly the same mission with
   `Music: off` and compare the `WC rate` lines.
 - Not measured: a fight with six ships or a capital ship close by.
+- Not measured: the cost of the planet pass added on December 28, 2026.
 - The worst picture takes 240 to 250 ms. What it does is not known;
   loading sprites and starting a song are the candidates.
 
@@ -133,6 +129,9 @@ any sound reached 24, at 300 MHz instead of 250.
 
 - **Secret Missions 1 and 2 on a device.** No log of them exists. On the
   PC all their missions fly and all their conversations run.
+- **Planet RAM and picture rate on a device.** The PC check proves the
+  fixed-cache behaviour; the added flight code and four possible cache
+  frames still need a device log.
 - **A campaign from the first to the last mission**, with one of the
   endings. The tests take the missions one by one; no complete run is
   known.
@@ -145,7 +144,7 @@ any sound reached 24, at 300 MHz instead of 250.
 
 | Risk | Why it matters | What to do |
 |------|----------------|------------|
-| RAM in flight | 27 KB are free with music (12.1). The radio with its portraits, and the planets, come on top | draw through the frame cache, read lines by `seek`; 12.6 lists the levers |
+| RAM in flight | 27 KB were free with music before planets were added (12.1). The radio with its portraits comes on top | draw through the frame cache, read lines by `seek`; 12.6 lists the levers; measure the planet pass on a device |
 | Picture rate | 19 of 25 (11.3) | measure before and after every package that draws or runs in flight |
 | Flash | assets 5.2 MB of 16 MB, which all games share; what is missing adds about 0.5 MB | convert only the frames in use |
 | Pictures nobody has looked at | several entries of table 2.4 are inferred from the code | export and view them first |

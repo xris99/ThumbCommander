@@ -194,6 +194,10 @@ class Flight:
         self.sky = sky.Sky(self.w.o[0], FX, FY,
                            (self.vx0, self.vy0, self.vx1, self.vy1,
                             self.cx, self.cy))
+        try:
+            self.sky.load_planets(state.campaign, state.series)
+        except MemoryError:
+            self.sky.ps = None
         self.msg = None
         self.msg_time = 0
         self.b_combo = False
@@ -617,6 +621,7 @@ class Flight:
         # stars, then the dust; ships are drawn over both
         sk = self.sky
         p = w.o[0]
+        sk.draw_planets(fb, self.pal, self.cache, self.cam)
         sk.draw(fb, display, self.cam, self.ex, self.ey, self.ez, p, True)
         sk.draw(fb, display, self.cam, self.ex, self.ey, self.ez, p, False)
         # far to near

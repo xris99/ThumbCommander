@@ -39,9 +39,10 @@ alpha**, then matched to the nearest palette entry (weights 2:4:3 for
 R:G:B). Nearest-neighbour scaling to 40 % destroys thin features
 (cockpit struts, eyes). Flight sprites are stored 1.25 times finer
 than screen scale (`SHIP_RES = 80`, in 64ths) because the renderer
-zooms them; effects that would exceed 1,400 pixels per frame and
-ships that would exceed 3,600 are stored coarser (the set's `res`
-says how much).
+zooms them; effects that would exceed 1,400 pixels per frame, ships that
+would exceed 3,600 and flight sky pictures that would exceed 640 are
+stored coarser (the set's `res` says how much). The 640 limit is the
+smallest frame-cache pool, so a planet can never need a new buffer.
 
 `gfx.scale_frame` pads a frame so its hot spot falls on a whole output
 pixel, and returns the scaled hot spot. Sprites that must line up with
@@ -76,6 +77,7 @@ All little-endian. Loaders are in `wcdata.py`.
 | `bunks_128_96.COL.bin` | RECROOM.VGA 12 | the barracks, behind the menu aboard the carrier; `recroom_128_96` (section 0) is the bar |
 | `fun.wcs` | BRIEFING.VGA 9 | sprite set, the funeral composites: flag bearer, guard and rifle poses, casket, volley sparks, foreground trees, the talking-head overlays (6.2) |
 | `con.wcs` | PLANETS.VGA 0 | sprite set, the funeral's 38 constellation particles and stars, one to four pixels each (6.2; threshold per 3.1) |
+| `planets.wcs` | PLANETS.VGA 1-11, PLANETS1.VGA 0-15 | one 27-frame sprite set of the flight's planets, suns and nebulae; frame `n` is source section `n + 1`, and frame 11 onward is `PLANETS1.VGA` section `n - 11` (2.7, 4.4.2) |
 | `ms.wcs`, `fx<NN>.wcs`, `hud.wcs` | SHIPTYPE.V29, OBJECTS.VGA, COCKPIT.VGA 0 | sprite sets |
 | `ck<N>.wc` | PCSHIP.V0N sections 0 and 6 | `'WCK1'`, view window, radar, two display rectangles (u8 each, already scaled), then 128x96 palette indices, 0 = see-through |
 | `cksc<NN>.wcs` | PCSHIP.V0N section 8 | sprite set, the fighter's canopy as seen from the flight deck and at landing (`scramble`, `landing`; 6.2) |
@@ -113,8 +115,9 @@ the file when a frame is needed. `wcdata.FrameCache` holds decoded
 frames in three fixed pools (`wcdata.POOLS`: 10 buffers of 640 bytes,
 7 of 2,112, 2 of 3,600) so the flight loop never allocates. A frame
 larger than 3,600 bytes cannot be shown, so the converter stores
-capital ships coarser until every view fits (`MAX_SHIP_PIXELS`); see
-chapter 12.
+capital ships coarser until every view fits (`MAX_SHIP_PIXELS`). Flight
+sky frames also fit 640 (`MAX_SKY_PIXELS`), so planets use only the
+existing tiny pool (4.4.2); see chapter 12.
 
 Index 0 doubles as "transparent", so the palette matcher never
 returns 0 for an opaque pixel.
@@ -131,7 +134,6 @@ The packages are those of chapter 11.
 | endings (D) | TITLE.VGA 2, 5, OBJECTS.VGA 14 is `fx14.wcs` | sprite sets |
 | bar with its pilots, barracks (F) | RECROOM.VGA 3-11, 12 (only frame 0 is there) | sprite sets |
 | radio portraits (A) | WINGMEN.VGA, WINGMEN1.VGA | one small sprite set |
-| planets (G) | PLANETS.VGA 1-11, PLANETS1.VGA, and section 0 of `camp<C>.wc` | sprite set |
 | cockpit and scenes of the Dralthi (I) | PCSHIP.V05 | like the other four ships |
 | damage in the cockpit (E), views to the sides and rear (J) | PCSHIP.V0N 1, 2, 7, COCKPIT.VGA 4-7 | sprite sets, `ck<N>.wc` |
 
@@ -183,12 +185,13 @@ the three campaigns.
 | intro and title | 142 |
 | pictures behind menus and conversations | 112 |
 | briefing room and flight deck | 97 |
-| everything else (effects, fonts, tables, radio text, timbres) | 122 |
+| planets, suns and nebulae (`planets.wcs`) | 7 |
+| everything else (effects, fonts, tables, radio text, timbres) | 115 |
 
 What is not converted adds about half a megabyte at screen scale: the
 pictures of TITLE.VGA 5 some 220 KB, the rest of BRIEFING.VGA and
-RECROOM.VGA some 150 KB, the Dralthi some 60 KB, radio portraits under
-30 KB, planets under 20 KB [guess, from the frame sizes].
+RECROOM.VGA some 150 KB, the Dralthi some 60 KB and radio portraits
+under 30 KB [guess, from the frame sizes].
 
 ## 3.6 Deployment
 

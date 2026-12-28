@@ -78,7 +78,9 @@ Read from your game files by the converter and used unchanged:
 - all 41 songs and the instruments of the AdLib sound card;
 - ship, missile, explosion and asteroid art in all 37 views, the four
   cockpits with their radar and display positions, the fonts and the
-  palette.
+  palette;
+- the planets, suns and nebulae of every star system (`PLANETS.VGA` and
+  `PLANETS1.VGA`), placed by the original campaign records.
 
 Ported from the wc1-re source, function by function (see the headers
 of `world.py` and `ai.py` for the mapping):
@@ -93,6 +95,8 @@ of `world.py` and `ai.py` for the mapping):
   tables of every named pilot and every Kilrathi skill level, and the
   manoeuvre scripts themselves;
 - the projection, sprite scaling and view selection of the 3-D view;
+- the constellation records that place up to four planets, suns or
+  nebulae around each star system (`init_constellation`);
 - mission scoring, kill scoring, promotions, medals and the series
   tree walk between missions;
 - the scenes themselves, with the original's positions and timing, and the
@@ -113,8 +117,8 @@ of `world.py` and `ai.py` for the mapping):
 - Not there yet: most of the radio (there are four orders, the landing
   request and a few made-up lines), the wait for a missile lock, the
   scenes for medals, the colonel's office and the endings (text pages
-  instead), the bar and the barracks as rooms, planets in the sky, views
-  to the side and the rear, the training simulator, and more than one
+  instead), the bar and the barracks as rooms, views to the side and the
+  rear, the training simulator, and more than one
   saved game.
 - Simplified: escort, defend and strike missions of the other ships,
   capital ships (they fire, but only hold their course), Kilrathi aces (no
@@ -133,7 +137,7 @@ MainGame.py   menus, the Tiger's Claw, one mission from briefing to report
 world.py      the simulation: ships, weapons, damage, action spheres
 ai.py         pilot intelligence and manoeuvre scripts
 flight.py     cockpit, 3-D view, controls, flight computer
-sky.py        space dust and stars of a flight
+sky.py        space dust, stars, planets, suns and nebulae of a flight
 campaign.py   series tree, scoring, promotions, saved game
 
 talk.py       conversation director, talking heads, branch tests
@@ -193,8 +197,9 @@ All run headless on the PC; the first two need the converted assets.
 December 2026: runs on the PC emulation and on a real ThumbyColor, with
 sound and with music in flight. The device keeps the game speed (9.3 to
 9.7 of 10 turns a second) and draws about 19 pictures a second with
-music. RAM is the tight resource, with 27 KB free in such a flight; how
-the game stays inside it is described in
+music. RAM is the tight resource; the last device log had 27 KB free
+before flight sky art, and the added planet pass still needs a device
+log. How the game stays inside it is described in
 [docs/12-memory.md](docs/12-memory.md).
 
 The game prints `WC mem <step> <free bytes>` lines to the serial
@@ -206,12 +211,16 @@ deploy again (`tool/deploy.py` packs the assets into one file). The game
 shows a notice at start if the ships were converted by a version whose
 frames no longer fit its buffers.
 
-## Space dust and stars
+## Space dust, stars and planets
 
 Dust specks stand in space and stream past as streaks that lengthen
 with speed; stars that leave the view while turning come back at the
-edge the view turns towards. Rules from the original (see
-docs/04-game-dynamics.md, 4.4.2).
+edge the view turns towards. Up to four planets, suns or nebulae are
+placed by each star system's campaign record, with no parallax, behind
+the stars and ships. The 27 pictures share one 7 KB sprite set and the
+existing fixed frame cache; no new pixel buffer is allocated. Rules and
+memory limits: docs/04-game-dynamics.md, 4.4.2, and
+docs/12-memory.md.
 
 ## Game speed
 

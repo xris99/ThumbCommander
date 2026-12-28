@@ -494,6 +494,12 @@ accidental `ob.sh[0] = ...` on a non-ship fails loudly.
   name, `sys.modules.pop(name)`, `collect()`. A module can only be
   freed if no object of its classes is still alive (fact 1).
 - **No allocation per frame in the flight loop**, as before.
+- **Flight sky art adds no pixel buffer.** `planets.wcs` keeps only its
+  frame table in RAM. `sky.load_planets` reads just the current 32-byte
+  campaign record and lazily keeps a 32-byte direction/frame array. At
+  most four frames use the existing 640-byte tiny cache pool; a missing
+  set or a failed load disables only the planet pass. The added code and
+  device RAM/picture cost still need measurement (11.4).
 
 ## 12.5 Reading the log
 
@@ -525,7 +531,8 @@ a line `WC audio` (10.0).
 
 Differences between consecutive lines are the cost of each step. The
 number that matters is `music and effects`: it must cover the garbage of a
-few frames. With 27 KB the device flew whole sorties (12.1). The limits
+few frames. With 27 KB before flight sky art the device flew whole
+sorties (12.1); the planet pass has no device log yet. The limits
 below are not tried: roughly 20 KB would mean stutter from frequent collections, 10 KB a crash
 in a busy scene [guess]. Compare the `launch` and `landed` lines of
 consecutive sorties to catch a leak: between the first two, `launch` lost
@@ -587,9 +594,8 @@ In order of effort:
 
 | Package (chapter 11) | Needs (estimate) | Runs | Room there |
 |---------|------------------|-----------|------------|
-| radio (A) | some 3 KB of code; lines by `seek`; portraits through the frame cache | in flight | 27 KB with music: fits, if nothing else is added |
+| radio (A) | some 3 KB of code; lines by `seek`; portraits through the frame cache | in flight | 27 KB before sky art: the planet cost must be measured first |
 | missile lock (B), damage (E) | below 1 KB each | in flight | fits |
-| planets (G) | a sprite set's table; one or two pictures of a few hundred bytes in the frame cache | in flight | fits; watch the tiny pool |
 | Dralthi (I) | the same as the other ships | in flight | fits |
 | other views (J) | another 12 KB picture for each, read into the cockpit's buffer | in flight | fits only if they share the buffer |
 | medals, office (C), endings (D), bar, barracks (F) | module and scratch, 15 to 20 KB, like the other scenes | between flights | fits |

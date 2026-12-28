@@ -568,6 +568,55 @@ def check_bar(D, A, campaign, campaigns):
         '%d missions with an empty bar instead of 8' % empty
 
 
+def check_planets(D, T, A, fonts, pal, campaign, flight, M):
+    from thumby_engine.platform import display
+    st = campaign.State(A)
+    fl = flight.Flight(T, A, fonts, pal, st, D.Mission(0, 1, 0),
+                       {'cockpit': 0})
+    if fl.sky.ps is None or fl.sky.ps.n != 27:
+        return 'the combined planet set did not load'
+    if fl.sky.ps.largest > 640:
+        return 'a planet frame needs a larger cache pool'
+    if fl.sky.pp[12] != 2:
+        return 'the first star system selected the wrong frame'
+    M.identity(fl.w.o[0].m)
+    fl.set_view(256)
+    buffers = list(fl.cache.buf)
+    display.fill(0)
+    for _ in range(100):
+        fl.sky.draw_planets(display.buffer, pal, fl.cache, fl.cam)
+    if len(buffers) != 19 or not all(a is b for a, b in
+                                     zip(buffers, fl.cache.buf)):
+        return 'planet drawing changed the fixed frame cache'
+    raw = bytes(display.buffer)
+    count = sum(raw[i] != 0 or raw[i + 1] != 0
+                for i in range(0, len(raw), 2))
+    if count < 100:
+        return 'the centred planet was not visible'
+    for c in range(3):
+        if not D.exists('mod%d.wc' % c):
+            continue
+        for series in range(1, 14):
+            fl.sky.load_planets(c, series)
+            if fl.sky.ps is None:
+                return 'campaign %d series %d has no planet set' % (c, series)
+            for i in range(4):
+                frame = fl.sky.pp[12 + i]
+                if frame >= 0 and not fl.sky.ps.has(frame):
+                    return 'campaign %d series %d slot %d is invalid' % (
+                        c, series, i)
+    exists = D.exists
+    D.exists = lambda name: False if name == 'planets.wcs' else exists(name)
+    try:
+        fl.sky.load_planets(0, 1)
+        if fl.sky.ps is not None:
+            return 'a missing planet set did not fall back'
+        fl.sky.draw_planets(display.buffer, pal, fl.cache, fl.cam)
+    finally:
+        D.exists = exists
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--campaign', type=int, default=-1)
@@ -680,6 +729,10 @@ def main():
                     failed += 1
                     print('FAIL', tag)
                     traceback.print_exc()
+    err = check_planets(D, T, A, fonts, pal, campaign, flight, M)
+    print('planets, suns and nebulae:', err or 'ok')
+    if err:
+        failed += 1
     share = check_headings(M, T)
     print('sprites that point where the ship is heading: %.1f %%' %
           (share * 100))

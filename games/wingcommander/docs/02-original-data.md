@@ -154,8 +154,9 @@ wc1-re are in that space.
 Which function fetches which section is read from the source. The
 short descriptions of *what* the frames show were checked by eye for
 everything the port shows, and for WINGMEN; the others (medals, office,
-bar pilots, endings, planets) are inferred from the function that uses
-them. Export a section with
+bar pilots, endings) are inferred from the function that uses them. The
+flight planet contact sheet was viewed before the renderer was built.
+Export a section with
 `wc1_inspect.py WING shape FILE N --png DIR` before building on a
 description.
 

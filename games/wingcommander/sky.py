@@ -21,7 +21,10 @@
 from array import array
 from random import randint
 from math import atan
+from struct import unpack_from
 import wcmath as M
+import wcdata as D
+import wcgfx as G
 
 NDUST = 15
 NSTAR = 26
@@ -66,6 +69,8 @@ class Sky:
         self.doff = bytearray(NDUST)
         for i in range(NDUST):
             self._place_dust(i, player)
+        self.pp = None
+        self.ps = None
 
     # --- set-up -----------------------------------------------------------
     def _star_on_screen(self, i, m):
@@ -113,6 +118,63 @@ class Sky:
         dp[j + 1] = p.y + ((m[7] * dist + m[1] * side + m[4] * up) >> 6)
         dp[j + 2] = p.z + ((m[8] * dist + m[2] * side + m[5] * up) >> 6)
         self.doff[i] = 0
+
+    def load_planets(self, campaign, series):
+        self.ps = None
+        pp = self.pp
+        if pp is not None:
+            for i in range(4):
+                pp[12 + i] = -1
+        if not 1 <= series <= 13 or not D.exists('planets.wcs'):
+            return
+        name = 'camp%d.wc' % campaign
+        if not D.exists(name):
+            return
+        f = D.asset(name)
+        head = f.read(5)
+        if len(head) != 5 or head[:4] != b'WCC1' or head[4] == 0:
+            f.close()
+            return
+        n = head[4]
+        sizes = f.read(n * 2)
+        if len(sizes) != n * 2 or \
+                (sizes[0] | sizes[1] << 8) < series * 32:
+            f.close()
+            return
+        f.seek(5 + n * 2 + (series - 1) * 32)
+        raw = f.read(32)
+        f.close()
+        if len(raw) != 32:
+            return
+        if pp is None:
+            pp = self.pp = array('h', [0] * 16)
+        m = [0] * 9
+        any_frame = False
+        for i in range(4):
+            picture, yaw, pitch, roll = unpack_from('<4h', raw, i * 8)
+            if picture < 0:
+                pp[12 + i] = -1
+                continue
+            frame = picture if picture < 12 else picture - 1
+            pp[12 + i] = frame
+            any_frame = True
+            M.identity(m)
+            M.yaw(m, -yaw)
+            M.fix(m)
+            M.pitch(m, -pitch)
+            M.fix(m)
+            M.roll(m, roll)
+            M.fix(m)
+            j = i * 3
+            pp[j] = m[6]
+            pp[j + 1] = m[7]
+            pp[j + 2] = m[8]
+        if not any_frame:
+            return
+        self.ps = D.SpriteSet('planets.wcs')
+        for i in range(4):
+            if not self.ps.has(pp[12 + i]):
+                pp[12 + i] = -1
 
     # --- once per game turn ---------------------------------------------
     def turn(self, p):
@@ -175,6 +237,36 @@ class Sky:
                 self._place_dust(i, p)
 
     # --- every picture ----------------------------------------------------
+    def draw_planets(self, fb, pal, cache, cam):
+        ss = self.ps
+        if ss is None:
+            return
+        pp = self.pp
+        fx = self.fx; fy = self.fy
+        cx = self.cx; cy = self.cy
+        x0 = self.vx0; x1 = self.vx1; y0 = self.vy0; y1 = self.vy1
+        for i in range(4):
+            frame = pp[12 + i]
+            if frame < 0 or not ss.has(frame):
+                continue
+            j = i * 3
+            vx, vy, vz = M.to_frame(cam, pp[j], pp[j + 1], pp[j + 2])
+            if vz < 9472:
+                continue
+            sx = cx + fx * vx // vz
+            sy = cy + fy * vy // vz
+            k = frame * 8
+            w = ss.table[k + 4]
+            h = ss.table[k + 5]
+            if sx < x0 - w or sx > x1 + w or sy < y0 - h or sy > y1 + h:
+                continue
+            slot = cache.get(ss, frame)
+            if slot < 0:
+                continue
+            G.blit_indexed(fb, pal, cache.buf[slot],
+                           sx - cache.hx[slot], sy - cache.hy[slot],
+                           w, h, y0, y1)
+
     def draw(self, fb, display, cam, ex, ey, ez, p, back):
         """back: the stars; else the dust."""
         if back:

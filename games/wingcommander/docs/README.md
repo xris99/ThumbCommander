@@ -33,7 +33,7 @@ are its packages.
 |------|-------|------|
 | Missions, campaign tree, scoring, promotions | done, all 3 campaigns | playing one through to its ending (11.4) |
 | Flight model, weapons, damage, pilot AI, manoeuvres | done | what 4.10 lists as simplified (B, E, J) |
-| 3-D view, cockpits, radar, displays | done | planets in the sky (G), other views (J) |
+| 3-D view, cockpits, radar, displays, planets in the sky | done | other views (J) |
 | Autopilot, escorts, ambushes, asteroid and mine fields | done | the picture of the journey (J) |
 | Briefing, debriefing, bar conversations | done: talking heads, briefing room and flight deck, lines that go on by themselves, all branch tests | the bar as a room (F) |
 | "Meanwhile..." scenes between series | done | |
@@ -44,7 +44,7 @@ are its packages.
 | Music | done: menus, scenes and flight | the songs of missing parts (office, simulator) |
 | Sound effects | done for the flight: 11 of 36 | the other 25 (H) |
 | Secret Missions 2 | playable | cockpit and scenes of the captured Dralthi, its disguise (I) |
-| Real hardware | runs with sound and music on a ThumbyColor; 27 KB free in flight (12.1), 19 pictures a second (11.3) | more speed; Secret Missions on the device (11.4) |
+| Real hardware | runs with sound and music on a ThumbyColor; 27 KB free before flight sky art (12.1), 19 pictures a second (11.3) | more speed; planet RAM/rate and Secret Missions on the device (11.4) |
 
 ## How sure each statement is
 
@@ -95,7 +95,7 @@ out of the DOS binaries, this project did not.
 | | |
 |---|---|
 | CPU | RP2350, two Cortex-M33 cores; the game sets the clock to 250 MHz (`engine.freq`); at 300 MHz one of the two test devices crashed |
-| RAM | 520 KB total; of the MicroPython heap about 140 KB are free before a flight is loaded and 27 KB while flying with music - see chapter 12 before planning any buffer |
+| RAM | 520 KB total; of the MicroPython heap about 140 KB are free before a flight is loaded and 27 KB were while flying with music before sky art - see chapter 12 before planning any buffer |
 | Flash | 16 MB, shared by firmware, all games and their assets (this game's assets: 5.2 MB) |
 | Screen | 128 x 128, RGB565, `display.buffer` is a `bytearray` |
 | Sound | one PWM output (GPIO 23); Wing Commander plays it with its own FM synthesiser on core 1 (chapter 10), not with the engine's sample player |
